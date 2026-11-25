@@ -118,8 +118,14 @@ type SkirtLengthReleaseManifest = {
 };
 
 const skirtLengthReleaseMetadata = skirtLengthRelease as SkirtLengthReleaseManifest;
+// スライダー100%(MAX)に対応する延長率の上限。これを超える候補は膝で布が破綻するため使用しない
+const MAX_LENGTH_EXTENSION_RATIO = 0.5;
 const approvedLengthCandidates = Object.entries(skirtLengthReleaseMetadata.candidates ?? {})
-  .filter(([, candidate]) => Number.isFinite(candidate.extension_ratio) && (candidate.extension_ratio ?? 0) > 0)
+  .filter(([, candidate]) =>
+    Number.isFinite(candidate.extension_ratio) &&
+    (candidate.extension_ratio ?? 0) > 0 &&
+    (candidate.extension_ratio ?? 0) <= MAX_LENGTH_EXTENSION_RATIO
+  )
   .sort((left, right) => (left[1].extension_ratio ?? 0) - (right[1].extension_ratio ?? 0));
 const LENGTH_CONTROL_RELEASED =
   skirtLengthReleaseMetadata.release_status === 'approved' &&
@@ -229,7 +235,8 @@ const PROGRESS_STEP = 0.001;
 
 const STYLE_MIN = 0;
 const STYLE_MAX = 1;
-const STYLE_STEP = 1 / Math.max(RELEASED_LENGTH_PRESETS.length - 1, 1);
+// 長さを細かく調整できるよう、プリセット間を補間する連続スライダーにする
+const STYLE_STEP = 0.01;
 
 // 立つ座るボタン押下時にポーズを自動シークする1秒あたりの進行速度倍率
 const AUTO_SEEK_SPEED = 1.2;
@@ -1418,8 +1425,15 @@ function updateStyleAndPoseMorphs(
 ): void {
   if (!root) return;
 
-  const presetIndex = Math.round(THREE.MathUtils.clamp(style.length, STYLE_MIN, STYLE_MAX) * (RELEASED_LENGTH_PRESETS.length - 1));
-  const selectedPreset = RELEASED_LENGTH_PRESETS[Math.min(presetIndex, RELEASED_LENGTH_PRESETS.length - 1)];
+  // Style_*_* は完全な姿勢形状なので、隣り合う2プリセットを重みの和1で線形補間する
+  const presetPosition = THREE.MathUtils.clamp(style.length, STYLE_MIN, STYLE_MAX) * (RELEASED_LENGTH_PRESETS.length - 1);
+  const lowerPresetIndex = Math.min(Math.floor(presetPosition), RELEASED_LENGTH_PRESETS.length - 1);
+  const upperPresetIndex = Math.min(lowerPresetIndex + 1, RELEASED_LENGTH_PRESETS.length - 1);
+  const upperPresetWeight = presetPosition - lowerPresetIndex;
+  const presetBlend = [
+    [RELEASED_LENGTH_PRESETS[lowerPresetIndex], 1 - upperPresetWeight],
+    [RELEASED_LENGTH_PRESETS[upperPresetIndex], upperPresetWeight],
+  ] as const;
   root.traverse((object) => {
     const mesh = object as THREE.Mesh & {
       morphTargetDictionary?: Record<string, number>;
@@ -1452,11 +1466,14 @@ function updateStyleAndPoseMorphs(
 
     for (const [frame, frameWeight] of [[lowerFrame, lowerWeight], [upperFrame, upperWeight]] as const) {
       if (frameWeight <= 0) continue;
-      const selectedIndex: number | undefined = mesh.morphTargetDictionary![`Style_${selectedPreset}_${String(frame).padStart(3, '0')}`];
-      const baseIndex: number | undefined = mesh.morphTargetDictionary![`Style_base_${String(frame).padStart(3, '0')}`];
-      const index = selectedIndex ?? baseIndex;
-      if (index !== undefined) {
-        mesh.morphTargetInfluences![index] = frameWeight;
+      for (const [preset, presetWeight] of presetBlend) {
+        if (presetWeight <= 0) continue;
+        const selectedIndex: number | undefined = mesh.morphTargetDictionary![`Style_${preset}_${String(frame).padStart(3, '0')}`];
+        const baseIndex: number | undefined = mesh.morphTargetDictionary![`Style_base_${String(frame).padStart(3, '0')}`];
+        const index = selectedIndex ?? baseIndex;
+        if (index !== undefined) {
+          mesh.morphTargetInfluences![index] += frameWeight * presetWeight;
+        }
       }
     }
   });
@@ -2072,9 +2089,7 @@ export default function ClothSimulator() {
                   {LENGTH_CONTROL_RELEASED
                     ? (!lengthPresetsReady
                       ? 'GLB未一致'
-                      : (RELEASED_LENGTH_PRESETS[Math.round(style.length * (RELEASED_LENGTH_PRESETS.length - 1))] === 'base'
-                        ? 'Base'
-                        : `+${Math.round((approvedLengthCandidates[Math.round(style.length * (RELEASED_LENGTH_PRESETS.length - 1)) - 1]?.[1].extension_ratio ?? 0) * 100)}%`))
+                      : `${Math.round(style.length * 100)}%`)
                     : '検証待ち'}
                 </span>
               </span>

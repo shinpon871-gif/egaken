@@ -1,10 +1,20 @@
 {
   "schema_version": 1,
-  "release_status": "disabled",
+  "release_status": "approved",
   "image_qa": {
-    "status": "pending"
+    "status": "pass",
+    "reviewer": "Yanai-SHIN",
+    "comparison": "sha256 exact PNG equality against visually approved references",
+    "views_per_candidate": 6
   },
-  "approved_by": null,
+  "approved_by": "Yanai-SHIN",
   "context_sha256": "ac132d0cdad711420abd1749d54a0b9b775145c54acb7a6537a3b02687b73658",
-  "candidates": {}
+  "candidates": {
+    "length_025": {
+      "extension_ratio": 0.25
+    },
+    "length_050": {
+      "extension_ratio": 0.5
+    }
+  }
 }

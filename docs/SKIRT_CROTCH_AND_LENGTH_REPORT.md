@@ -13,7 +13,7 @@
 | Length の範囲と細分化 | 実装済み。スライダー100% = +50%。base → +25% → +50% の間を連続補間(刻み0.01) |
 | 座る途中の太腿上の浮き | 改善(側面の「棚状の張り出し」が太腿に沿って寝る)。食い込み(身体の透け)なし |
 | 座る途中(進行度50〜60%)の股間の見え | **残存**。前面中央の裾が股間の高さに留まり、完全には覆えていない |
-| Length スライダー(アプリ上) | **現在は無効**。承認ゲートが `disabled`(後述) |
+| Length スライダー(アプリ上) | 承認済みで有効(後述)。アプリ上の表示は未確認 |
 
 画像での確認はオフラインのレンダリング(Blender Workbench)で行った。アプリ(ブラウザ)上の表示は未確認。
 
@@ -45,18 +45,18 @@
 - 実行: `PATH` に Blender を追加し、`python scripts/run_skirt_pipeline.py --steps context` → `--steps train,glb`。
 - 所要時間の目安: context 約40分、学習 約30秒、GLB 約30秒。
 
-## 5. 現在の状態と注意点(重要)
-1. **Length スライダーは無効になっている。** context を再生成したため、以前の承認(context の SHA-256 に紐づく)が無効になり、`public/models/skirt_length_release.json` は `release_status: disabled` / `candidates: {}` に戻った。GLB にも Length 候補は含まれない。
-2. 有効化には、人が画像を目視して承認する必要がある(`docs/SKIRT_LENGTH_RELEASE_GATE.md`)。手順:
-   1. `python scripts/run_skirt_pipeline.py --steps render`(`docs/skirt_length_qa/rendered/` に画像を出力。このディレクトリは `.gitignore` 済み)
-   2. 画像を目視し、`rendered` を `approved_reference` へ複製
+## 5. 現在の状態と注意点
+1. **Length は承認済みで、スライダーは有効。** 承認日は2026-11-25。レビュアーは Yanai-SHIN。`public/models/skirt_length_release.json` は `approved`、候補は `length_025` / `length_050`。GLB には `Style_base` / `Style_length_025` / `Style_length_050` のモーフが入っている(約57.7MB)。
+2. 承認に使った画像は、コミット 62980ad の context で描画し直したもの。補正追加前に描画した画像(16:02)は、承認の対象にしていない。承認は context の SHA-256 に結び付いているため、context を再生成すると無効になる。
+3. context を再生成した場合の再承認手順(`docs/SKIRT_LENGTH_RELEASE_GATE.md`):
+   1. `SKIRT_LENGTH_RATIOS="0.25,0.5" python scripts/run_skirt_pipeline.py --steps context,render`
+   2. 画像を目視し、`docs/skirt_length_qa/rendered` を `approved_reference` へ複製
    3. `SKIRT_LENGTH_REVIEWER="名前" python scripts/approve_skirt_length_release.py`
    4. `python scripts/run_skirt_pipeline.py --steps train,glb`
-   承認は自動化していない(目視者の判断のため)。
-3. 承認後は延長率0.5以下の候補のみがスライダーに現れる(アプリ側で +75% を除外済み)。ただし `SKIRT_LENGTH_RATIOS` の既定値は `0.25,0.5,0.75` のままなので、再生成時は `0.25,0.5` を指定すること(指定しないと +75% の検証で停止する)。
-4. 生成の途中成果物(学習チェックポイント、`.npz`、`.blend` など)は削除した。再生成で作られる。
+4. `SKIRT_LENGTH_RATIOS` の既定値は `0.25,0.5,0.75` のままなので、再生成時は `0.25,0.5` を指定すること(指定しないと +75% の検証で停止する)。
+5. 生成の途中成果物(学習チェックポイント、`.npz`、`.blend` など)は、生成のたびに `public/models/` に作られる。コミットしないこと(削除してよい)。
 
 ## 6. 残課題
 - 座る途中(進行度50〜60%)の、前面中央の裾が股間の高さに留まる問題。次案は「前面中央の布を左右の太腿の間へ垂らす補正」。
-- Length の承認と、承認後のアプリ上での目視確認。
+- 承認後のアプリ上での目視確認(スライダー操作と、座位アニメーションの実機確認)。
 - アプリ(ブラウザ)での座位アニメーションの実機確認。

@@ -2,7 +2,7 @@
   "schema_version": 2,
   "source": "geometric_teacher_length_rings",
   "pipeline_version": "geometric_length_rings_v3_dense_face_checked",
-  "context_sha256": "39a9012007f0e6213534931235375665977d66b88ee7c1430bc63d4d22cbabe4",
+  "context_sha256": "ac132d0cdad711420abd1749d54a0b9b775145c54acb7a6537a3b02687b73658",
   "ring_count": 8,
   "candidates": {
     "length_025": {
@@ -10,38 +10,26 @@
       "active_rings": 2,
       "frame_count": 120,
       "numeric_qa": "pass",
-      "minimum_signed_distance": 0.5699154363322262,
-      "minimum_face_sample_distance": 0.2014990851300528,
-      "maximum_edge_ratio": 23.959089076701567,
-      "image_qa": "pass"
+      "minimum_signed_distance": 0.569901269117953,
+      "minimum_face_sample_distance": 0.20011314909948374,
+      "maximum_edge_ratio": 24.393084679621737,
+      "image_qa": "pending_manual_review"
     },
     "length_050": {
       "extension_ratio": 0.5,
       "active_rings": 4,
       "frame_count": 120,
       "numeric_qa": "pass",
-      "minimum_signed_distance": 0.5699154363322262,
-      "minimum_face_sample_distance": 0.20068328542987315,
-      "maximum_edge_ratio": 93.67565246822352,
-      "image_qa": "pass"
-    },
-    "length_075": {
-      "extension_ratio": 0.75,
-      "active_rings": 6,
-      "frame_count": 120,
-      "numeric_qa": "pass",
-      "minimum_signed_distance": 0.5699154363322262,
-      "minimum_face_sample_distance": 0.20000248903722465,
-      "maximum_edge_ratio": 247.41759273886328,
-      "image_qa": "pass"
+      "minimum_signed_distance": 0.569901269117953,
+      "minimum_face_sample_distance": 0.20123366196520584,
+      "maximum_edge_ratio": 84.3856979088995,
+      "image_qa": "pending_manual_review"
     }
   },
   "image_qa": {
-    "status": "pass",
-    "reviewer": "Yanai-SHIN",
-    "comparison": "sha256 exact PNG equality against visually approved references",
+    "status": "pending_manual_review",
     "views_per_candidate": 6
   },
-  "approved_by": "Yanai-SHIN",
-  "release_status": "approved"
+  "approved_by": null,
+  "release_status": "blocked"
 }

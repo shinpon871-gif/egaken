@@ -1199,7 +1199,19 @@ for frame_index in range(1, frame_count):
         key.value = 0.0
         key.keyframe_insert(data_path="value", frame=frame + 1)
 if obj.data.shape_keys.animation_data and obj.data.shape_keys.animation_data.action:
-    for curve in obj.data.shape_keys.animation_data.action.fcurves:
+    shape_key_action = obj.data.shape_keys.animation_data.action
+    if hasattr(shape_key_action, "fcurves"):
+        shape_key_curves = list(shape_key_action.fcurves)
+    else:
+        # Blender 5系ではAction.fcurvesが廃止され、レイヤー/ストリップ/チャンネルバッグ経由になる
+        shape_key_curves = [
+            curve
+            for layer in shape_key_action.layers
+            for strip in layer.strips
+            for channelbag in strip.channelbags
+            for curve in channelbag.fcurves
+        ]
+    for curve in shape_key_curves:
         for point in curve.keyframe_points:
             point.interpolation = "LINEAR"
 scene.frame_set(1)

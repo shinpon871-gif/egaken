@@ -134,6 +134,7 @@ import time
 
 from mathutils import Quaternion, Vector
 from mathutils.kdtree import KDTree
+from mathutils.bvhtree import BVHTree
 
 # Blenderワーカー内で参照する幾何検証定数。外側モジュールの定数は
 # この文字列スクリプトへ自動では引き継がれないため、ここで明示する。
@@ -2149,6 +2150,25 @@ teacher_clearances = [
 fixed_vertices = set()
 
 
+# 太腿上面へ布を沿わせる補正の開始進捗(座る途中から効かせる)
+THIGH_LAY_START_PROGRESS = 0.20
+
+# 太腿上面へ布を沿わせる補正が最大になるまでの進捗区間
+THIGH_LAY_PROGRESS_SPAN = 0.40
+
+# 真下へのレイで太腿上面を探す最大距離(スカート高さに対する比率)
+THIGH_LAY_MAX_GAP_RATIO = 0.35
+
+# 太腿上面とみなす面法線の上向き成分の下限
+THIGH_LAY_MIN_NORMAL_UP = 0.3
+
+# 太腿上面から布を浮かせる距離に足す余白(ローカル単位)。基準は各頂点の教師クリアランス
+THIGH_LAY_EXTRA_OFFSET = 0.1
+
+# 太腿へ沿わせる対象とするスカート高さ上限比率。裾(0)から数え、腰側は対象にしない
+THIGH_LAY_MAX_HEIGHT_RATIO = 0.5
+
+
 def push_outside_body_surface(
     point, frame_body_pts, frame_body_norms, clearance, body_index=None,
     kd_tree=None,
@@ -2469,6 +2489,34 @@ for frame_idx in range(frame_count):
                 if v_gap > DRAPE_GAP_TRIGGER_THRESHOLD:
                     new_y = frame_skirt[i][1] - v_gap * DRAPE_PULL_DOWN_RATIO * t_drape
                     frame_skirt[i][1] = max(new_y, target_top_y)
+
+    # 座る途中で太腿の上に浮く前面の布を、真下の太腿上面へ沿わせる。
+    # 最近傍Body頂点の高さではなく、太腿の面そのものまで真下へレイを飛ばして求める。
+    if prog > THIGH_LAY_START_PROGRESS:
+        t_lay = smoothstep01((prog - THIGH_LAY_START_PROGRESS) / THIGH_LAY_PROGRESS_SPAN)
+        lay_tree = BVHTree.FromPolygons(
+            [tuple(point) for point in frame_body_pts],
+            [tuple(triangle) for triangle in body_skin_triangles],
+        )
+        lay_max_gap = y_range_base * THIGH_LAY_MAX_GAP_RATIO
+        for i in range(len(frame_skirt)):
+            if (
+                is_waistband[i]
+                or skirt_base_vertices[i][2] <= 0.0
+                or (skirt_base_vertices[i][1] - y_min_base) / y_range_base
+                > THIGH_LAY_MAX_HEIGHT_RATIO
+            ):
+                continue
+            origin = Vector(frame_skirt[i])
+            hit_location, hit_normal, _, hit_distance = lay_tree.ray_cast(
+                origin, Vector((0.0, -1.0, 0.0)), lay_max_gap
+            )
+            if hit_location is None or hit_normal.y < THIGH_LAY_MIN_NORMAL_UP:
+                continue
+            target_y = hit_location.y + teacher_clearances[i] + THIGH_LAY_EXTRA_OFFSET
+            lay_gap = frame_skirt[i][1] - target_y
+            if lay_gap > 0.0:
+                frame_skirt[i][1] -= lay_gap * t_lay
 
     # 変位場を隣接頂点で平滑化する。絶対位置を平均するとBody側へ
     # 引き戻されるため、元スキニング形状からの変位だけを平滑化する。

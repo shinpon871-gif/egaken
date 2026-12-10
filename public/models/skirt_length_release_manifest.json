@@ -13,7 +13,7 @@
       "minimum_signed_distance": 0.5699038393745275,
       "minimum_face_sample_distance": 0.20006826602875705,
       "maximum_edge_ratio": 40.30359410807782,
-      "image_qa": "pending_manual_review"
+      "image_qa": "pass"
     },
     "length_050": {
       "extension_ratio": 0.5,
@@ -23,13 +23,15 @@
       "minimum_signed_distance": 0.5699019129854209,
       "minimum_face_sample_distance": 0.20054921036517265,
       "maximum_edge_ratio": 14.622432935326936,
-      "image_qa": "pending_manual_review"
+      "image_qa": "pass"
     }
   },
   "image_qa": {
-    "status": "pending_manual_review",
+    "status": "pass",
+    "reviewer": "Yanai SHIN",
+    "comparison": "sha256 exact PNG equality against visually approved references",
     "views_per_candidate": 6
   },
-  "approved_by": null,
-  "release_status": "blocked"
+  "approved_by": "Yanai SHIN",
+  "release_status": "approved"
 }

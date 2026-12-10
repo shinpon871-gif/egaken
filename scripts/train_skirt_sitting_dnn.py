@@ -812,7 +812,22 @@ class SkirtDeformationDNN(nn.Module):
         return motion_baseline + eased * residual * self.output_scale
 
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def select_training_device():
+    # SKIRT_DEVICE=cuda ならGPU必須(使えなければ停止)、cpu ならCPU、未指定ならGPUを優先する
+    import os
+
+    requested = os.environ.get("SKIRT_DEVICE", "").strip().lower()
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            "SKIRT_DEVICE=cuda が指定されましたが、CUDAが利用できません。"
+        )
+    if requested == "cpu":
+        return torch.device("cpu")
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+device = select_training_device()
+print(f"[train] device={device}")
 train_steps = int(
     TRAIN_STEPS_OVERRIDE
     or (DEFAULT_TRAIN_STEPS_CUDA if device.type == "cuda" else DEFAULT_TRAIN_STEPS_CPU)

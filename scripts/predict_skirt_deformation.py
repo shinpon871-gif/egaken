@@ -39,8 +39,14 @@ DEFAULT_BODY_CONTEXT_PATH = "/content/public/models/skirt_body_context_for_dnn.p
 # 予測変形結果JSONの既定保存先パス
 DEFAULT_OUTPUT_PATH = "/content/public/models/skirt_deformation.json"
 
-# 対応するモデル入力特徴量次元のタプル
-DEFAULT_MODEL_INPUT_FEATURES = (9, 12)
+# 対応するモデル入力特徴量次元のタプル。
+# train_skirt_sitting_dnn.py / skirt_animation_dnn_morph_fixed.py と同じ並びで、
+# 12次元 = [pose, base, body_motion, style]、
+# 15次元 = [pose, base, body_position, body_motion, style]。
+DEFAULT_MODEL_INPUT_FEATURES = (12, 15)
+
+# スタイル潜在変数の次元(length, tightness, pleats)
+STYLE_LATENT_DIMENSIONS = 3
 
 # メッシュ対角長比較におけるスケール不一致許容比率
 DEFAULT_SCALE_TOLERANCE_RATIO = 0.2
@@ -235,11 +241,12 @@ def interpolate_frames(values, progress):
 
 model = globals()["model"]
 input_features = model_input_count(model)
-if input_features not in (9, 12):
+if input_features not in DEFAULT_MODEL_INPUT_FEATURES:
     raise RuntimeError(
-        "この予測スクリプトは9次元または12次元モデルに対応しています。"
+        "この予測スクリプトはスタイル込みの12次元または15次元モデルに対応しています。"
         f"検出値: {input_features}"
     )
+base_input_features = input_features - STYLE_LATENT_DIMENSIONS
 
 max_sit_angle = float(
     globals().get("max_sit_angle", DEFAULT_MAX_SIT_ANGLE_RAD)
@@ -260,18 +267,26 @@ body_motion_frame = interpolate_frames(body_motion, progress)
 body_position_frame = base_vertices + body_motion_frame
 pose_rows = np.repeat(test_pose.reshape(1, 3), num_points, axis=0)
 
-if input_features == 9:
+# スタイルは style_vector で指定する(未指定は基準丈の0,0,0)
+style_vector = np.asarray(
+    globals().get("style_vector", [0.0, 0.0, 0.0]), dtype=np.float32
+).reshape(-1)
+if style_vector.size != STYLE_LATENT_DIMENSIONS:
+    raise ValueError("style_vectorは3次元で指定してください。")
+style_rows = np.repeat(style_vector.reshape(1, 3), num_points, axis=0)
+
+if base_input_features == 9:
     model_input = np.concatenate(
-        [pose_rows, base_vertices, body_motion_frame],
+        [pose_rows, base_vertices, body_motion_frame, style_rows],
         axis=1,
     )
-    body_schema = "body_motion"
+    body_schema = "body_motion + style"
 else:
     model_input = np.concatenate(
-        [pose_rows, base_vertices, body_position_frame, body_motion_frame],
+        [pose_rows, base_vertices, body_position_frame, body_motion_frame, style_rows],
         axis=1,
     )
-    body_schema = "body_position + body_motion"
+    body_schema = "body_position + body_motion + style"
 
 if model_input.shape != (num_points, input_features):
     raise RuntimeError(

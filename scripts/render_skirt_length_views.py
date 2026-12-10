@@ -86,6 +86,8 @@ def render_in_blender(context_path, output_dir):
     center.y = focus_y
     camera_data.ortho_scale = (max(skirt_ys) - min(skirt_ys)) * 3.2
 
+    total_images = len(sequences) * len(POSES) * len(VIEWS)
+    rendered_images = 0
     for name, sequence in sequences.items():
         for pose, ratio in POSES:
             index = min(frame_count - 1, int(round(ratio * (frame_count - 1))))
@@ -105,6 +107,12 @@ def render_in_blender(context_path, output_dir):
                 ).to_euler()
                 scene.render.filepath = os.path.join(output_dir, f"{name}_{pose}_{view}.png")
                 bpy.ops.render.render(write_still=True)
+                rendered_images += 1
+                print(
+                    f"[render] {rendered_images}/{total_images} "
+                    f"{name}_{pose}_{view}",
+                    flush=True,
+                )
             bpy.data.objects.remove(body, do_unlink=True)
             bpy.data.objects.remove(skirt, do_unlink=True)
         print(f"[render] done {name}", flush=True)

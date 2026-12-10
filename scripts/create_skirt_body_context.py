@@ -408,6 +408,10 @@ def validate_skirt_geometry(
     edge_warning_count = 0
     maximum_neighbor_displacement_delta = 0.0
     for frame_index, vertices in enumerate(vertices_sequence):
+        if should_log_progress(frame_index, len(vertices_sequence)):
+            progress_log(
+                f"幾何検証 {label} {frame_index + 1}/{len(vertices_sequence)}"
+            )
         if any(
             not math.isfinite(value)
             for point in vertices
@@ -2168,6 +2172,57 @@ THIGH_LAY_EXTRA_OFFSET = 0.1
 # 太腿へ沿わせる対象とするスカート高さ上限比率。裾(0)から数え、腰側は対象にしない
 THIGH_LAY_MAX_HEIGHT_RATIO = 0.5
 
+# 前面の布をBody下半身の凸包の上へ垂らす補正(静的ドレープ)の設定。
+# 環境変数 SKIRT_HULL_DRAPE=0 で無効にできる(比較用)
+HULL_DRAPE_ENABLED = os.environ.get("SKIRT_HULL_DRAPE", "1") != "0"
+
+# 垂らす反復の外側回数(1回ごとに重力方向と外向きへ少し動かす)
+HULL_DRAPE_OUTER_ITERATIONS = 120
+
+# 外側1回あたりの、エッジ長拘束と凸包衝突の反復回数
+HULL_DRAPE_INNER_ITERATIONS = 12
+
+# 外側1回あたりの重力方向の移動量(スカート高さに対する比率)
+HULL_DRAPE_STEP_RATIO = 0.0075
+
+# 重力に対する外向き(腰の中心から離れる向き)の移動量の比率。
+# 0だと布は重力だけで落ち、太腿の付け根で止まる。大きいほど太腿に沿って前へ伸びる
+HULL_DRAPE_OUTWARD_RATIO = 1.0
+
+# 垂らすときの前面のエッジ長を、立位の長さに対して縮める比率。
+# 1.0だと布が膝を越えて垂れる(後段のLength延長でさらに伸びる)。小さすぎると股間が露出する。
+# 着席の股間の露出率は、0.7で約3%、0.55で約6.5%、0.45で約12.6%(0.7を採用)
+HULL_DRAPE_FRONT_LENGTH_RATIO = 0.7
+
+# 凸包の上面から布を浮かせる距離(ローカル単位)
+HULL_DRAPE_CLEARANCE = SAFE_NORMAL_CLEARANCE_FRONT
+
+# 垂らした後に戻すプリーツの凹凸の強さ(1.0で立位と同じ振幅)
+HULL_DRAPE_PLEAT_RATIO = 1.0
+
+# プリーツの凹凸を求めるときの、滑らかな面を作る平滑化の回数
+HULL_DRAPE_SMOOTH_PASSES = 2
+
+# 立位FBXでは降ろした手がスカート側面に重なる。ランタイムが腕を外へ開いて回避する
+# 箇所なので、帯の面の貫通検査では腕・手に最も近い点を対象外にする
+# (頂点の符号付き面距離検証は腕も含めて全て行う)。
+arm_group_pattern = re.compile(
+    r"(upperarm|lowerarm|forearm|hand|index\d|little\d|middle\d|ring\d|thumb\d|pinky\d)",
+    re.IGNORECASE,
+)
+arm_group_indices = {
+    index for index, group in enumerate(body_object.vertex_groups)
+    if arm_group_pattern.search(group.name)
+}
+body_arm_vertex_mask = []
+for source_index in body_vertex_indices:
+    memberships = body_object.data.vertices[source_index].groups
+    total_weight = sum(item.weight for item in memberships)
+    arm_weight = sum(item.weight for item in memberships if item.group in arm_group_indices)
+    body_arm_vertex_mask.append(total_weight > 0.0 and arm_weight / total_weight > 0.5)
+if not any(body_arm_vertex_mask):
+    raise RuntimeError("Bodyの腕・手の頂点を特定できません。")
+
 
 def push_outside_body_surface(
     point, frame_body_pts, frame_body_norms, clearance, body_index=None,
@@ -2457,6 +2512,477 @@ def smooth_skirt_displacement(
     return smoothed
 
 
+hull_drape_front_mask = [
+    skirt_base_vertices[i][2] > 0.0 and not is_waistband[i]
+    for i in range(len(skirt_base_vertices))
+]
+hull_drape_body_mask = [
+    not body_arm_vertex_mask[i] and skinned_vertices[0][i][1] < y_max_base
+    for i in range(len(body_arm_vertex_mask))
+]
+
+
+def build_hull_drape_constants():
+    # 静的ドレープで毎フレーム共通に使う配列(エッジ・基準長・外向き方向)を作る
+    import numpy as np
+
+    base = np.asarray(skirt_base_vertices, dtype=np.float64)
+    pairs = np.asarray(edge_pairs, dtype=np.int64)
+    edge_a, edge_b = pairs[:, 0], pairs[:, 1]
+    edge_rest = np.linalg.norm(base[edge_a] - base[edge_b], axis=1)
+    front = np.asarray(hull_drape_front_mask, dtype=bool)
+    edge_rest = np.where(
+        front[edge_a] & front[edge_b],
+        edge_rest * HULL_DRAPE_FRONT_LENGTH_RATIO,
+        edge_rest,
+    )
+    edge_count = (
+        np.bincount(edge_a, minlength=len(base))
+        + np.bincount(edge_b, minlength=len(base))
+    )
+    waist_center = base[np.asarray(is_waistband, dtype=bool)][:, [0, 2]].mean(axis=0)
+    outward = base[:, [0, 2]] - waist_center
+    outward /= np.maximum(np.linalg.norm(outward, axis=1), 1.0e-9)[:, None]
+    return edge_a, edge_b, edge_rest, edge_count, outward
+
+
+(
+    hull_drape_edge_a,
+    hull_drape_edge_b,
+    hull_drape_edge_rest,
+    hull_drape_edge_count,
+    hull_drape_outward,
+) = build_hull_drape_constants()
+
+
+def smooth_by_neighbor_average(points):
+    # 各頂点を、隣接頂点の平均位置へ置き換える(HULL_DRAPE_SMOOTH_PASSES 回)
+    import numpy as np
+
+    smoothed = np.asarray(points, dtype=np.float64)
+    for _ in range(HULL_DRAPE_SMOOTH_PASSES):
+        total = np.zeros_like(smoothed)
+        for axis in range(3):
+            total[:, axis] += np.bincount(
+                hull_drape_edge_a, weights=smoothed[hull_drape_edge_b, axis],
+                minlength=len(smoothed),
+            )
+            total[:, axis] += np.bincount(
+                hull_drape_edge_b, weights=smoothed[hull_drape_edge_a, axis],
+                minlength=len(smoothed),
+            )
+        has_neighbor = hull_drape_edge_count > 0
+        smoothed = smoothed.copy()
+        smoothed[has_neighbor] = (
+            total[has_neighbor] / hull_drape_edge_count[has_neighbor][:, None]
+        )
+    return smoothed
+
+
+def compute_vertex_normals(points):
+    # 面の法線(面積重み)を頂点へ集めた、頂点ごとの単位法線
+    import numpy as np
+
+    faces_array = np.asarray(skirt_faces, dtype=np.int64)
+    face_normals = np.cross(
+        points[faces_array[:, 1]] - points[faces_array[:, 0]],
+        points[faces_array[:, 2]] - points[faces_array[:, 0]],
+    )
+    normals = np.zeros_like(points)
+    for corner in range(3):
+        for axis in range(3):
+            normals[:, axis] += np.bincount(
+                faces_array[:, corner], weights=face_normals[:, axis],
+                minlength=len(points),
+            )
+    return normals / np.maximum(np.linalg.norm(normals, axis=1), 1.0e-9)[:, None]
+
+
+def compute_rest_pleat_amplitude():
+    # 立位の形状が、滑らかな面から法線方向へどれだけ凹凸(プリーツ)を持つか
+    import numpy as np
+
+    base = np.asarray(skirt_base_vertices, dtype=np.float64)
+    smooth_base = smooth_by_neighbor_average(base)
+    return np.einsum(
+        "ij,ij->i", base - smooth_base, compute_vertex_normals(smooth_base)
+    )
+
+
+hull_drape_rest_pleat_amplitude = compute_rest_pleat_amplitude()
+
+
+def drape_front_over_lower_body_hull(frame_skirt, frame_body_pts):
+    # この処理は何をするか
+    # 前面の布を、腕を除くBody下半身(胴の腰から下と脚)の凸包の上へ静的に垂らし、
+    # 股間と太腿の上を連続した布で覆う。左右の太腿の隙間へ布が落ちず、橋渡しになる
+    #
+    # どうやって実現しているか
+    # 1 下半身の頂点から凸包(面の法線 N と平面定数 D)を作る
+    # 2 凸包の内側にある頂点を、凸包の上面の真上へ持ち上げて外へ出す
+    # 3 重力方向と外向きへ少し動かし、エッジ長拘束で隣と繋ぎ、凸包の外へ押し出す、を繰り返す
+    #   (腰帯と背面は固定し、前面だけを動かす)
+    #
+    # 注意点
+    # 凸包はBodyより太腿の間や腰の凹みを埋める。ここで得るのは布の大まかな垂れ方で、
+    # Bodyへの食い込みは、この後のBody面クリアランス補正と最終検証で扱う
+    import numpy as np
+
+    body_points = np.asarray(frame_body_pts, dtype=np.float64)[hull_drape_body_mask]
+    normals, offsets = convex_hull_planes(body_points)
+    positions = np.asarray(frame_skirt, dtype=np.float64)
+    free = np.asarray(hull_drape_front_mask, dtype=bool)
+    free_indices = np.where(free)[0]
+    lift_vertices_above_hull_top(positions, free, normals, offsets)
+
+    step = y_range_base * HULL_DRAPE_STEP_RATIO
+    for _ in range(HULL_DRAPE_OUTER_ITERATIONS):
+        positions[free_indices, 1] -= step
+        positions[free_indices, 0] += hull_drape_outward[free_indices, 0] * step * HULL_DRAPE_OUTWARD_RATIO
+        positions[free_indices, 2] += hull_drape_outward[free_indices, 1] * step * HULL_DRAPE_OUTWARD_RATIO
+        for _ in range(HULL_DRAPE_INNER_ITERATIONS):
+            positions += hull_drape_edge_correction(positions) * free[:, None]
+            push_out_of_hull(positions, free, normals, offsets)
+    restore_pleat_corrugation(positions, free, normals, offsets)
+    return positions
+
+
+def restore_pleat_corrugation(positions, free, normals, offsets):
+    # 垂らすと拘束で布が滑らかになりプリーツが消えるため、立位のプリーツの振幅を、
+    # 垂らした後の滑らかな面の法線方向へ戻す。戻した結果が凸包の内側へ入る分は押し出す
+    smooth_positions = smooth_by_neighbor_average(positions)
+    surface_normals = compute_vertex_normals(smooth_positions)
+    amplitude = hull_drape_rest_pleat_amplitude * HULL_DRAPE_PLEAT_RATIO
+    positions[free] += (surface_normals * amplitude[:, None])[free]
+    for _ in range(3):
+        push_out_of_hull(positions, free, normals, offsets)
+
+
+def convex_hull_planes(points):
+    # 点群の凸包を作り、各面の外向き法線 N と、N・p = D を満たす平面定数 D を返す
+    import bmesh
+    import numpy as np
+
+    mesh = bmesh.new()
+    for point in points:
+        mesh.verts.new(point.tolist())
+    mesh.verts.ensure_lookup_table()
+    result = bmesh.ops.convex_hull(mesh, input=mesh.verts)
+    hull_faces = [
+        item for item in result["geom"] if isinstance(item, bmesh.types.BMFace)
+    ]
+    normals = np.array([face.normal[:] for face in hull_faces])
+    offsets = np.array([
+        float(np.dot(face.normal, face.verts[0].co)) for face in hull_faces
+    ])
+    mesh.free()
+    return normals, offsets
+
+
+def lift_vertices_above_hull_top(positions, free, normals, offsets):
+    # 凸包の内側にある頂点を、凸包の上面(上向きの面)の真上へ持ち上げる。
+    # 最も近い面へ押し出すと、座位で太腿の下側へ抜けてしまうため、必ず上面へ出す
+    import numpy as np
+
+    inside = free & (
+        (positions @ normals.T - offsets).max(axis=1) < HULL_DRAPE_CLEARANCE
+    )
+    upward = normals[:, 1] > 0.05
+    for index in np.where(inside)[0]:
+        x, y, z = positions[index]
+        top_heights = (
+            offsets[upward] - normals[upward, 0] * x - normals[upward, 2] * z
+        ) / normals[upward, 1]
+        positions[index, 1] = max(y, top_heights.min() + HULL_DRAPE_CLEARANCE)
+
+
+def push_out_of_hull(positions, free, normals, offsets):
+    # 凸包から指定クリアランス未満の頂点を、最も近い面の法線方向へ押し出す
+    import numpy as np
+
+    distances = positions @ normals.T - offsets
+    nearest_face = distances.argmax(axis=1)
+    nearest_distance = distances[np.arange(len(positions)), nearest_face]
+    violating = free & (nearest_distance < HULL_DRAPE_CLEARANCE)
+    positions[violating] += (
+        normals[nearest_face[violating]]
+        * (HULL_DRAPE_CLEARANCE - nearest_distance[violating])[:, None]
+    )
+
+
+def hull_drape_edge_correction(positions):
+    # 各エッジを基準(立位)の長さへ戻す補正量を、頂点ごとに平均して返す(Jacobi法)
+    import numpy as np
+
+    vector = positions[hull_drape_edge_b] - positions[hull_drape_edge_a]
+    length = np.maximum(np.linalg.norm(vector, axis=1), 1.0e-9)
+    correction = ((length - hull_drape_edge_rest) / length)[:, None] * vector * 0.5
+    total = np.zeros_like(positions)
+    for axis in range(3):
+        total[:, axis] += np.bincount(
+            hull_drape_edge_a, weights=correction[:, axis], minlength=len(positions)
+        )
+        total[:, axis] -= np.bincount(
+            hull_drape_edge_b, weights=correction[:, axis], minlength=len(positions)
+        )
+    return total / np.maximum(hull_drape_edge_count, 1)[:, None]
+
+
+# ------------------------------------------------------------
+# 教師生成の方式。既定は時間連続のPBD布シミュレーション(pbd)。
+# 旧方式(フレームごとの静的補正の積み重ね)は SKIRT_TEACHER_METHOD=legacy で比較できる。
+# 旧方式はスキニングで持ち上がった裾を前フレームの状態もrest辺長も使わずに直すため、
+# 局所ひずみが残る(50%付近の前面中央が股間に留まる原因)。
+# ------------------------------------------------------------
+TEACHER_METHOD = os.environ.get("SKIRT_TEACHER_METHOD", "pbd")
+
+# 1フレームの物理時間(秒)。重力で布が落ちる速さを決める
+CLOTH_SIM_FRAME_SECONDS = 0.0333
+
+# 1フレームあたりのサブステップ数。身体の動きを細かく追い、貫通を防ぐ
+CLOTH_SIM_SUBSTEPS = 6
+
+# サブステップあたりの拘束の反復回数
+CLOTH_SIM_ITERATIONS = 16
+
+# 速度の減衰(空気抵抗相当)。1に近いほど慣性が残る
+CLOTH_SIM_VELOCITY_DAMPING = 0.97
+
+# 辺が縮むときの拘束の強さ。伸びる側は1.0(布は伸びにくく、縮み(たるみ)は許す)
+CLOTH_SIM_COMPRESSION_STIFFNESS = 0.5
+
+# 曲げ拘束(隣り合う三角形の対頂点距離)の強さ。restのプリーツ形状を保つ
+CLOTH_SIM_BEND_STIFFNESS = 0.35
+
+# 腰帯を、スキニングが示す位置へ引き寄せる強さ(反復ごと)。
+# 腰帯も辺の拘束と身体との接触を受ける(完全固定にすると、座位で身体に入った腰帯を
+# 後段で1頂点ずつ押し出すことになり、腰帯の辺が引き裂かれる)
+CLOTH_SIM_WAIST_PIN_STIFFNESS = 0.35
+
+# 腰帯頂点の逆質量(小さいほど、辺の拘束や接触で動きにくい)
+CLOTH_SIM_WAIST_INVERSE_MASS = 0.25
+
+# Jacobi反復の緩和係数(1より大きくして収束を速める)
+CLOTH_SIM_RELAXATION = 1.6
+
+# 接触解決の反復回数(凹んだ部分では、1回押しても別の面に近すぎることがある)
+CLOTH_SIM_CONTACT_PASSES = 3
+
+# 検証(教師クリアランスの95%)を通すための、接触の目標クリアランスの倍率
+CLOTH_SIM_CLEARANCE_SAFETY = 1.08
+
+# 面の重心・辺の中点を身体から離す最小距離(ローカル単位)。
+# 頂点だけで判定すると、面が太腿を横切って肌が布を突き抜ける
+CLOTH_SIM_SAMPLE_CLEARANCE = 0.3
+
+# 重力加速度(ローカル単位/秒^2)。local_units_per_meter_value を掛けて 9.81 m/s^2 にする
+CLOTH_SIM_GRAVITY_METERS = 9.81
+
+
+def build_cloth_sim_constraints(rest=None):
+    # restの形状から、距離拘束(辺)と曲げ拘束(隣接三角形の対頂点)を作る。
+    # 長さはrestのまま固定し、時刻に応じて書き換えない。
+    # rest を省略すると、スカートの元形状を使う。
+    import numpy as np
+
+    source_count = source_skirt_vertex_count
+    if rest is None:
+        rest = np.asarray(skirt_base_vertices[:source_count], dtype=np.float64)
+    edge_set = set()
+    opposite = {}
+    for face in skirt_faces:
+        if max(face) >= source_count:
+            continue
+        for k in range(3):
+            a, b, c = int(face[k]), int(face[(k + 1) % 3]), int(face[(k + 2) % 3])
+            edge = (min(a, b), max(a, b))
+            edge_set.add(edge)
+            opposite.setdefault(edge, []).append(c)
+    edges = np.array(sorted(edge_set))
+    bends = np.array([pair for pair in opposite.values() if len(pair) == 2])
+    return {
+        "rest": rest,
+        "edge_a": edges[:, 0],
+        "edge_b": edges[:, 1],
+        "edge_rest": np.linalg.norm(rest[edges[:, 0]] - rest[edges[:, 1]], axis=1),
+        "bend_a": bends[:, 0],
+        "bend_b": bends[:, 1],
+        "bend_rest": np.linalg.norm(rest[bends[:, 0]] - rest[bends[:, 1]], axis=1),
+    }
+
+
+def build_cloth_sim_contact_samples(constraints):
+    # 面の重心と辺の中点を接触点にする。(頂点の組, 重み)の列を返す。
+    import numpy as np
+
+    samples = []
+    source_count = source_skirt_vertex_count
+    for face in skirt_faces:
+        if max(face) < source_count:
+            samples.append((np.array(face), np.full(3, 1.0 / 3.0)))
+    for a, b in zip(constraints["edge_a"], constraints["edge_b"]):
+        samples.append((np.array([a, b]), np.array([0.5, 0.5])))
+    return samples
+
+
+def relax_cloth_distance_constraints(points, constraints, inverse_mass):
+    # 辺と曲げの距離拘束を1回ずつ(Jacobi)解く。縮みは伸びより弱く戻す。
+    import numpy as np
+
+    groups = (
+        (constraints["edge_a"], constraints["edge_b"], constraints["edge_rest"],
+         1.0, CLOTH_SIM_COMPRESSION_STIFFNESS),
+        (constraints["bend_a"], constraints["bend_b"], constraints["bend_rest"],
+         CLOTH_SIM_BEND_STIFFNESS, CLOTH_SIM_BEND_STIFFNESS),
+    )
+    for a, b, rest_length, stretch_k, compress_k in groups:
+        delta = points[a] - points[b]
+        length = np.linalg.norm(delta, axis=1) + 1.0e-9
+        error = (length - rest_length) / length
+        stiffness = np.where(error < 0.0, compress_k, stretch_k)
+        weight_sum = np.maximum(inverse_mass[a] + inverse_mass[b], 1.0e-9)
+        correction = delta * (stiffness * error / weight_sum)[:, None]
+        accumulated = np.zeros_like(points)
+        counts = np.zeros(len(points))
+        np.add.at(accumulated, a, -correction * inverse_mass[a][:, None])
+        np.add.at(accumulated, b, correction * inverse_mass[b][:, None])
+        np.add.at(counts, a, 1.0)
+        np.add.at(counts, b, 1.0)
+        points += accumulated / np.maximum(counts, 1.0)[:, None] * CLOTH_SIM_RELAXATION
+    return points
+
+
+def push_cloth_out_of_body(points, tree, free_indices, clearances, samples, free_mask):
+    # 面・辺の代表点を先に、頂点を最後に身体の外へ押し出す(符号は最近接面の法線)。
+    # 代表点の押し出しが同じ面の頂点を身体側へ動かすことがあるため、
+    # 頂点のクリアランス(検証対象)を最後に確定させる。
+    import numpy as np
+
+    # 1頂点は多くの面・辺に含まれる。要求を足し合わせると深い食い込みで何倍も動くため、
+    # 頂点ごとに要求の平均だけ動かす。
+    requested = np.zeros_like(points)
+    request_count = np.zeros(len(points))
+    for vertices, weights in samples:
+        if not free_mask[vertices].any():
+            continue
+        center = (points[vertices] * weights[:, None]).sum(axis=0)
+        location, normal, _, _ = tree.find_nearest(Vector(center))
+        if location is None:
+            continue
+        margin = max(clearances[vertices].min(), CLOTH_SIM_SAMPLE_CLEARANCE)
+        side = (Vector(center) - location).dot(normal)
+        if side < margin:
+            move = np.array(normal) * (margin - side)
+            for v in vertices:
+                if free_mask[v]:
+                    requested[v] += move
+                    request_count[v] += 1.0
+    points += requested / np.maximum(request_count, 1.0)[:, None]
+    for i in free_indices:
+        location, normal, _, _ = tree.find_nearest(Vector(points[i]))
+        if location is None:
+            continue
+        side = (Vector(points[i]) - location).dot(normal)
+        if side < clearances[i]:
+            points[i] = np.array(location + normal * clearances[i])
+    return points
+
+
+def simulate_skirt_cloth_sequence():
+    # 前フレームの位置と速度を引き継ぐ位置ベース(PBD)の布シミュレーション。
+    # - 初期状態はrest。腰帯は「restからのスキニングの移動量」へ軟固定する
+    # - 辺の長さはrestのまま。中央や裾を特定の高さへ寄せる処理はない
+    # - 身体はフレーム間を補間したBVHへの接触(押し出し)で表す。腰帯も接触の対象
+    # 戻り値は、元のスカート頂点(source_skirt_vertex_count個)のフレーム列。
+    import numpy as np
+
+    source_count = source_skirt_vertex_count
+    constraints = build_cloth_sim_constraints()
+    samples = build_cloth_sim_contact_samples(constraints)
+    waist = np.array(is_waistband[:source_count], dtype=bool)
+    contact_indices = np.arange(source_count)
+    all_mask = np.ones(source_count, dtype=bool)
+    inverse_mass = np.where(waist, CLOTH_SIM_WAIST_INVERSE_MASS, 1.0)
+    clearances = (
+        np.asarray(teacher_clearances[:source_count], dtype=np.float64)
+        * CLOTH_SIM_CLEARANCE_SAFETY
+    )
+    rest = constraints["rest"]
+    skin = np.asarray(
+        [frame[:source_count] for frame in skirt_skinned_vertices], dtype=np.float64
+    )
+    # スキニングの絶対位置ではなく、frame 0からの移動量をrestへ足す(frame 0はrestと一致する)
+    pin_target = rest[None, :, :] + (skin - skin[0][None, :, :])
+    body = np.asarray(skinned_vertices, dtype=np.float64)
+    triangles = [tuple(triangle) for triangle in body_skin_triangles]
+    gravity = CLOTH_SIM_GRAVITY_METERS * local_units_per_meter_value
+    step_seconds = CLOTH_SIM_FRAME_SECONDS / CLOTH_SIM_SUBSTEPS
+
+    points = rest.copy()
+    velocity = np.zeros_like(points)
+    sequence = [points.copy()]
+    for frame in range(1, len(body)):
+        if should_log_progress(frame, len(body)):
+            progress_log(f"布シミュレーション {frame + 1}/{len(body)}")
+        for substep in range(CLOTH_SIM_SUBSTEPS):
+            blend = (substep + 1) / CLOTH_SIM_SUBSTEPS
+            target = pin_target[frame - 1] * (1.0 - blend) + pin_target[frame] * blend
+            body_points = body[frame - 1] * (1.0 - blend) + body[frame] * blend
+            tree = BVHTree.FromPolygons([tuple(p) for p in body_points], triangles)
+            predicted = points + velocity * step_seconds * CLOTH_SIM_VELOCITY_DAMPING
+            predicted[:, 1] -= gravity * step_seconds * step_seconds
+            predicted[waist] = target[waist]
+            for _ in range(CLOTH_SIM_ITERATIONS):
+                predicted = relax_cloth_distance_constraints(
+                    predicted, constraints, inverse_mass
+                )
+                predicted[waist] += (
+                    (target[waist] - predicted[waist]) * CLOTH_SIM_WAIST_PIN_STIFFNESS
+                )
+            for _ in range(CLOTH_SIM_CONTACT_PASSES):
+                predicted = push_cloth_out_of_body(
+                    predicted, tree, contact_indices, clearances, samples, all_mask
+                )
+            velocity = (predicted - points) / step_seconds
+            points = predicted
+        points = enforce_exact_body_clearance(points, frame)
+        sequence.append(points.copy())
+    return sequence
+
+
+def enforce_exact_body_clearance(points, frame):
+    # フレームの確定時に、検証(validate_skirt_geometry)と同じ厳密な符号付き面距離で
+    # クリアランス不足の頂点だけを外へ押す。BVHの最近接面の法線は、凹んだ部分や
+    # 面の境目で厳密な距離とわずかにずれるため。足りている頂点は動かさない。
+    # 結果は次フレームの状態として引き継ぐ(時間連続性を保つ)。
+    import numpy as np
+
+    body_points = skinned_vertices[frame]
+    body_normals = skinned_normals[frame]
+    kd_tree = build_body_kd_tree(body_points)
+    fixed = [list(map(float, point)) for point in points]
+    for i in range(len(fixed)):
+        if thigh_region_mask[i]:
+            continue
+        fixed[i] = push_outside_body_surface(
+            fixed[i], body_points, body_normals,
+            skirt_clearance[i] * CLOTH_SIM_CLEARANCE_SAFETY, kd_tree=kd_tree
+        )
+    apply_thigh_surface_offset(
+        fixed, body_points, thigh_region_mask, kd_tree=kd_tree, frame_index=frame
+    )
+    return np.asarray(fixed, dtype=np.float64)
+
+
+simulated_source_sequence = None
+if TEACHER_METHOD == "pbd":
+    progress_log("布シミュレーション(時間連続PBD)を開始します。")
+    simulated_source_sequence = simulate_skirt_cloth_sequence()
+    progress_log("布シミュレーションが完了しました。")
+elif TEACHER_METHOD != "legacy":
+    raise RuntimeError(f"SKIRT_TEACHER_METHODが不正です: {TEACHER_METHOD}")
+
+
 geometric_teacher_vertices = []
 dynamic_nearest_body_indices_sequence = []
 thigh_surface_min_distances = []
@@ -2475,8 +3001,15 @@ for frame_idx in range(frame_count):
     frame_kd_tree = build_body_kd_tree(frame_body_pts)
     body_kd_trees.append(frame_kd_tree)
 
+    # 時間連続の布シミュレーション(既定)では、その結果を使う。延長リングは裾へ折りたたむ。
+    # 以下の静的補正(ドレープ・平滑化)は旧方式(legacy)専用。
+    use_static_stack = simulated_source_sequence is None
+    if not use_static_stack:
+        simulated = [list(map(float, pt)) for pt in simulated_source_sequence[frame_idx]]
+        frame_skirt = simulated + folded_ring_points(simulated)
+
     # 太腿上面の過剰な浮きを自然に接地させる処理（下限は skirt_clearance を厳守）
-    if prog > DRAPE_START_PROGRESS:
+    if use_static_stack and prog > DRAPE_START_PROGRESS:
         t_drape = smoothstep01((prog - DRAPE_START_PROGRESS) / DRAPE_PROGRESS_SPAN)
         for i in range(len(frame_skirt)):
             if is_waistband[i]:
@@ -2492,7 +3025,7 @@ for frame_idx in range(frame_count):
 
     # 座る途中で太腿の上に浮く前面の布を、真下の太腿上面へ沿わせる。
     # 最近傍Body頂点の高さではなく、太腿の面そのものまで真下へレイを飛ばして求める。
-    if prog > THIGH_LAY_START_PROGRESS:
+    if use_static_stack and prog > THIGH_LAY_START_PROGRESS:
         t_lay = smoothstep01((prog - THIGH_LAY_START_PROGRESS) / THIGH_LAY_PROGRESS_SPAN)
         lay_tree = BVHTree.FromPolygons(
             [tuple(point) for point in frame_body_pts],
@@ -2517,10 +3050,19 @@ for frame_idx in range(frame_count):
             lay_gap = frame_skirt[i][1] - target_y
             if lay_gap > 0.0:
                 frame_skirt[i][1] -= lay_gap * t_lay
+        # 前面の布を下半身の凸包の上へ垂らし、股間・太腿の上を連続した布で覆う
+        if HULL_DRAPE_ENABLED:
+            draped = drape_front_over_lower_body_hull(frame_skirt, frame_body_pts)
+            for i in range(len(frame_skirt)):
+                if hull_drape_front_mask[i]:
+                    for axis in range(3):
+                        frame_skirt[i][axis] += (
+                            draped[i][axis] - frame_skirt[i][axis]
+                        ) * t_lay
 
     # 変位場を隣接頂点で平滑化する。絶対位置を平均するとBody側へ
     # 引き戻されるため、元スキニング形状からの変位だけを平滑化する。
-    for _ in range(2):
+    for _ in range(2 if use_static_stack else 0):
         frame_skirt = smooth_skirt_displacement(
             frame_skirt,
             reference_frame_skirt,
@@ -2530,7 +3072,10 @@ for frame_idx in range(frame_count):
 
     # 中間形状では投影せず、ドレープと平滑化の完了後に一度だけBody面へ投影する。
     # 最終形状は直後の全頂点・全フレーム面距離検証で必ずゲートする。
-    for i in range(len(frame_skirt)):
+    # 時間連続シミュレーションの頂点は接触を解き済み。頂点ごとの押し出しは延長リングだけにかける
+    # (腰帯などを1頂点ずつ動かすと、辺長が壊れる)。
+    first_projected_vertex = 0 if use_static_stack else source_skirt_vertex_count
+    for i in range(first_projected_vertex, len(frame_skirt)):
         if thigh_region_mask[i]:
             continue
         frame_skirt[i] = push_outside_body_surface(
@@ -2602,27 +3147,6 @@ style_teacher_vertices["base"] = geometric_teacher_vertices
 # ------------------------------------------------------------
 progress_log("Length教師データの生成を開始します。")
 length_rest_height = y_range_base
-
-
-# 立位FBXでは降ろした手がスカート側面に重なる。ランタイムが腕を外へ開いて回避する
-# 箇所なので、帯の面の貫通検査では腕・手に最も近い点を対象外にする
-# (頂点の符号付き面距離検証は腕も含めて全て行う)。
-arm_group_pattern = re.compile(
-    r"(upperarm|lowerarm|forearm|hand|index\d|little\d|middle\d|ring\d|thumb\d|pinky\d)",
-    re.IGNORECASE,
-)
-arm_group_indices = {
-    index for index, group in enumerate(body_object.vertex_groups)
-    if arm_group_pattern.search(group.name)
-}
-body_arm_vertex_mask = []
-for source_index in body_vertex_indices:
-    memberships = body_object.data.vertices[source_index].groups
-    total_weight = sum(item.weight for item in memberships)
-    arm_weight = sum(item.weight for item in memberships if item.group in arm_group_indices)
-    body_arm_vertex_mask.append(total_weight > 0.0 and arm_weight / total_weight > 0.5)
-if not any(body_arm_vertex_mask):
-    raise RuntimeError("Bodyの腕・手の頂点を特定できません。")
 
 
 from mathutils.bvhtree import BVHTree
@@ -2728,6 +3252,11 @@ def build_length_teacher(extension_ratio):
     step_length = length_rest_height * extension_ratio / active_rings
     sequence = []
     for frame_idx in range(frame_count):
+        if should_log_progress(frame_idx, frame_count):
+            progress_log(
+                f"Length教師生成 +{int(round(extension_ratio * 100))}% "
+                f"{frame_idx + 1}/{frame_count}"
+            )
         frame_vertices = [list(point) for point in geometric_teacher_vertices[frame_idx]]
         frame_body_pts = skinned_vertices[frame_idx]
         frame_body_norms = skinned_normals[frame_idx]
@@ -2872,6 +3401,8 @@ def measure_length_teacher(sequence):
     maximum_edge_ratio = 0.0
     first_ring_face = len(skirt_faces) - 2 * LENGTH_RING_COUNT * length_ring_size
     for frame_idx in range(1, len(sequence)):
+        if should_log_progress(frame_idx, len(sequence)):
+            progress_log(f"Length数値QA {frame_idx + 1}/{len(sequence)}")
         frame_body_pts = skinned_vertices[frame_idx]
         frame_kd_tree = body_kd_trees[frame_idx]
 
@@ -2942,6 +3473,10 @@ length_teacher_vertices = {}
 length_candidates = {}
 for extension_ratio in LENGTH_RATIOS:
     length_name = f"length_{int(round(extension_ratio * 100)):03d}"
+    progress_log(
+        f"Length候補 {length_name} "
+        f"({LENGTH_RATIOS.index(extension_ratio) + 1}/{len(LENGTH_RATIOS)})"
+    )
     length_sequence = build_length_teacher(extension_ratio)
     validate_skirt_geometry(
         length_sequence,
@@ -3038,6 +3573,7 @@ with open(output_path, "wb") as file:
             "thigh_surface_min_distances": thigh_surface_min_distances,
             "skirt_base_vertices": skirt_base_vertices,
             "skirt_waistband_mask": is_waistband,
+            "body_arm_vertex_mask": body_arm_vertex_mask,
             "skirt_faces": skirt_faces,
             "local_units_per_meter": local_units_per_meter_value,
             "skirt_vertex_indices": skirt_vertex_indices,

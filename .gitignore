@@ -49,3 +49,4 @@ references
 # スカートLengthの画像QA(作業用。renderステップで再生成できる)
 /docs/skirt_length_qa/
 /docs/skirt_sync_qa
+/docs/slides

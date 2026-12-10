@@ -97,7 +97,13 @@ def select_center_paths(rest, faces, waist_mask, source_count):
     low = rest[:, 1] < rest[:source_count, 1].min() + 1.5
     hem_candidates = np.where(front & low)[0]
     hem_candidates = hem_candidates[np.argsort(np.abs(rest[hem_candidates, 0]))][:CENTER_PATH_COUNT]
-    waist_candidates = np.where(front & waist_mask)[0]
+    # 経路の始点は、腰帯の下端(腰帯でない頂点と辺で繋がる腰帯頂点)にする。
+    # 腰帯の上端は中心の頂点から放射状に張った見えない蓋で、中心の頂点は身体の内側にある
+    below_waist = {
+        neighbor for vertex, links in adjacency.items() if not waist_mask[vertex]
+        for neighbor in links if waist_mask[neighbor]
+    }
+    waist_candidates = np.array(sorted(v for v in below_waist if front[v]))
     paths = []
     for hem in hem_candidates:
         waist = waist_candidates[np.argmin(np.abs(rest[waist_candidates, 0] - rest[hem, 0]))]

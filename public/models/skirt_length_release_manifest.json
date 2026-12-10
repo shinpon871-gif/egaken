@@ -2,7 +2,7 @@
   "schema_version": 2,
   "source": "geometric_teacher_length_rings",
   "pipeline_version": "geometric_length_rings_v3_dense_face_checked",
-  "context_sha256": "5b1300c42aeea96b508bd1da49ccfe8dd6dd76b6075c0057966aa99d987e0fef",
+  "context_sha256": "17ad30f7016906ffc50d207625bc6f8b25849f1abf7c6394f7ade3dc87def007",
   "ring_count": 8,
   "candidates": {
     "length_025": {
@@ -10,9 +10,9 @@
       "active_rings": 2,
       "frame_count": 120,
       "numeric_qa": "pass",
-      "minimum_signed_distance": 0.5699260068329244,
-      "minimum_face_sample_distance": 0.20038324034950786,
-      "maximum_edge_ratio": 42.577215133359005,
+      "minimum_signed_distance": 0.5699038393745275,
+      "minimum_face_sample_distance": 0.20006826602875705,
+      "maximum_edge_ratio": 40.30359410807782,
       "image_qa": "pending_manual_review"
     },
     "length_050": {
@@ -20,9 +20,9 @@
       "active_rings": 4,
       "frame_count": 120,
       "numeric_qa": "pass",
-      "minimum_signed_distance": 0.5699260068329244,
-      "minimum_face_sample_distance": 0.20237943332813108,
-      "maximum_edge_ratio": 6.8360217985520135,
+      "minimum_signed_distance": 0.5699019129854209,
+      "minimum_face_sample_distance": 0.20054921036517265,
+      "maximum_edge_ratio": 14.622432935326936,
       "image_qa": "pending_manual_review"
     }
   },

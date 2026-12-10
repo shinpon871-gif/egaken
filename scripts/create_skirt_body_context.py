@@ -2815,13 +2815,18 @@ def build_cloth_sim_contact_samples(constraints):
     # 面の重心と辺の中点を接触点にする。(頂点の組, 重み)の列を返す。
     import numpy as np
 
+    # 頂点がすべて腰帯の面・辺は除く。腰帯の上端は、中心の頂点から放射状に張った「蓋」で
+    # 塞がれており、蓋は身体の内側にある(見えない)。蓋の重心を接触点にすると、
+    # 身体の外へ押し出す要求が腰帯の頂点へ集まり、frame 1で腰帯が一気に広がって襟状になる。
     samples = []
     source_count = source_skirt_vertex_count
+    waist = is_waistband
     for face in skirt_faces:
-        if max(face) < source_count:
+        if max(face) < source_count and not all(waist[v] for v in face):
             samples.append((np.array(face), np.full(3, 1.0 / 3.0)))
     for a, b in zip(constraints["edge_a"], constraints["edge_b"]):
-        samples.append((np.array([a, b]), np.array([0.5, 0.5])))
+        if not (waist[a] and waist[b]):
+            samples.append((np.array([a, b]), np.array([0.5, 0.5])))
     return samples
 
 
@@ -2914,7 +2919,14 @@ def simulate_skirt_cloth_sequence():
     # スキニングの絶対位置ではなく、frame 0からの移動量をrestへ足す(frame 0はrestと一致する)
     pin_target = rest[None, :, :] + (skin - skin[0][None, :, :])
     body = np.asarray(skinned_vertices, dtype=np.float64)
-    triangles = [tuple(triangle) for triangle in body_skin_triangles]
+    # 手・腕の三角形はシミュレーションの接触に使わない。座る動作で手が膝の上のスカートを
+    # 一瞬で横切り、裾の頂点が1フレームだけ数単位横へ押される(次フレームで戻る)ため。
+    # ランタイムは腕を外へ開いてスカートとの重なりを避ける。
+    # 検証(頂点のクリアランス)は腕も含めて enforce_exact_body_clearance が行う。
+    triangles = [
+        tuple(triangle) for triangle in body_skin_triangles
+        if not any(body_arm_vertex_mask[v] for v in triangle)
+    ]
     gravity = CLOTH_SIM_GRAVITY_METERS * local_units_per_meter_value
     step_seconds = CLOTH_SIM_FRAME_SECONDS / CLOTH_SIM_SUBSTEPS
 
@@ -2978,6 +2990,12 @@ simulated_source_sequence = None
 if TEACHER_METHOD == "pbd":
     progress_log("布シミュレーション(時間連続PBD)を開始します。")
     simulated_source_sequence = simulate_skirt_cloth_sequence()
+    if os.environ.get("SKIRT_SIM_ONLY_OUT"):
+        # 開発用: シミュレーション結果だけを保存して終了する(教師全体の生成を待たずに調整するため)
+        import numpy as np
+        np.save(os.environ["SKIRT_SIM_ONLY_OUT"], np.asarray(simulated_source_sequence))
+        progress_log("SKIRT_SIM_ONLY_OUT へ保存して終了します。")
+        raise SystemExit(0)
     progress_log("布シミュレーションが完了しました。")
 elif TEACHER_METHOD != "legacy":
     raise RuntimeError(f"SKIRT_TEACHER_METHODが不正です: {TEACHER_METHOD}")
@@ -3389,8 +3407,25 @@ def build_length_teacher(extension_ratio):
                         previous_vertex[axis] + outward[axis] * length_ring_epsilon
                         for axis in range(3)
                     ]
+        if frame_idx > 0:
+            ensure_ring_vertex_clearance(
+                frame_vertices, frame_body_pts, frame_body_norms, frame_kd_tree
+            )
         sequence.append(frame_vertices)
     return sequence
+
+
+def ensure_ring_vertex_clearance(frame_vertices, body_points, body_normals, kd_tree):
+    # 面の補正・折りたたみの隙間確保は、延長リングの頂点を最後に動かすことがある。
+    # 手が膝の上の裾を押さえる姿勢では、面の補正と頂点の補正が行き来して12回で収束せず、
+    # 頂点のクリアランスが僅かに足りないまま残る(検証で停止)。最後に頂点だけを確実に確保する。
+    for position in range(length_ring_size):
+        for ring in range(1, LENGTH_RING_COUNT + 1):
+            vertex_index = length_ring_vertex_index(ring, position)
+            frame_vertices[vertex_index] = push_outside_body_surface(
+                frame_vertices[vertex_index], body_points, body_normals,
+                teacher_clearances[vertex_index], kd_tree=kd_tree,
+            )
 
 
 def measure_length_teacher(sequence):

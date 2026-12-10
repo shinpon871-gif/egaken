@@ -164,25 +164,28 @@ STYLE_PRESETS = {
 THIGH_CLOSE_FULL_PROGRESS = 0.58
 
 # 大腿骨から膝の間で内股間隙を評価する補間パラメータ
-INNER_THIGH_SAMPLE_T = 0.34
+INNER_THIGH_SAMPLE_T = 0.22
+
+# 以下の脚閉じ定数は components/ClothSimulator.tsx と同じ値にする
+# (アプリ上の身体と教師の身体を一致させるため)
 
 # 脚閉じ完了時の目標内股間隙比率
 TARGET_INNER_THIGH_GAP_RATIO_AT_FULL_CLOSE = 0.010
 
 # 脚閉じ完了時の目標膝間隙比率
-TARGET_KNEE_GAP_RATIO_AT_FULL_CLOSE = 0.07
+TARGET_KNEE_GAP_RATIO_AT_FULL_CLOSE = 0.02
 
 # 脚閉じ完了時の目標足首間隙比率
-TARGET_ANKLE_GAP_RATIO_AT_FULL_CLOSE = 0.42
+TARGET_ANKLE_GAP_RATIO_AT_FULL_CLOSE = 0.20
 
 # 着席姿勢基準の内股間隙ハード下限比率
 HARD_MIN_INNER_THIGH_GAP_RATIO_FROM_SIT_POSE = 0.010
 
 # 着席姿勢基準の膝間隙ハード下限比率
-HARD_MIN_KNEE_GAP_RATIO_FROM_SIT_POSE = 0.05
+HARD_MIN_KNEE_GAP_RATIO_FROM_SIT_POSE = 0.02
 
 # 着席姿勢基準の足首間隙ハード下限比率
-HARD_MIN_ANKLE_GAP_RATIO_FROM_SIT_POSE = 0.22
+HARD_MIN_ANKLE_GAP_RATIO_FROM_SIT_POSE = 0.10
 
 # 太腿内転のローカル最大回転角度
 MAX_THIGH_ADDUCTION_LOCAL_ANGLE = math.radians(17.5)
@@ -223,41 +226,14 @@ AXIS_CALIBRATION_SIDE_BREAK_PENALTY = 0.4
 # 軸評価における採用最低スコア閾値
 AXIS_CALIBRATION_MIN_ACCEPTABLE_SCORE = -0.05
 
-# 目標間隙調整をトリガーする内股間隙マージン
-REFINE_TRIGGER_INNER_GAP_MARGIN = 0.002
-
-# 目標間隙調整をトリガーする膝間隙マージン
-REFINE_TRIGGER_KNEE_GAP_MARGIN = 0.01
-
-# 目標左右位置クランプ時の最小離隔イプシロン
-TARGET_SIDE_CLAMP_EPSILON = 0.001
-
 # 脚閉じ回転スケールの探索候補リスト
 LEG_CLOSE_BASE_SCALES = [
     2.40, 2.20, 2.00, 1.80, 1.60, 1.40,
     1.20, 1.00, 0.80, 0.60, 0.40, 0.20,
 ]
 
-# 脚閉じ回転スケールの左右非対称性オフセット候補リスト
-LEG_CLOSE_ASYMMETRY_OFFSETS = [0.0, -0.12, 0.12, -0.22, 0.22]
-
-# 脚閉じ評価スコアの内股間隙の重み
-SCORE_INNER_GAP_WEIGHT = 1400
-
-# 脚閉じ評価スコアの内股過剰間隙ペナルティ重み
-SCORE_INNER_EXCESS_WEIGHT = 600
-
-# 脚閉じ評価スコアの膝間隙の重み
-SCORE_KNEE_GAP_WEIGHT = 55
-
-# 脚閉じ評価スコアの膝過剰間隙ペナルティ重み
-SCORE_KNEE_EXCESS_WEIGHT = 20
-
-# 脚閉じ評価スコアの足首ボーナス重み
-SCORE_ANKLE_BONUS_WEIGHT = 0.5
-
-# 脚閉じ評価スコアの左右非対称ペナルティ重み
-SCORE_ASYMMETRY_WEIGHT = 0.15
+# 脚閉じ回転スケールの二分探索の反復回数
+LEG_CLOSE_SCALE_BISECTION_STEPS = 14
 
 
 def smoothstep01(value):
@@ -991,6 +967,24 @@ def capture_leg_adduction_calibration(bones):
     }
 
 
+def measure_leg_sides_ok(state, lateral_axis, seated_reference):
+    # 内股・膝・足首が、それぞれ左右の正しい側にあるかを部位ごとに返す。
+    left_inner = signed_lateral_value(state["leftInner"], lateral_axis)
+    right_inner = signed_lateral_value(state["rightInner"], lateral_axis)
+    left_knee = signed_lateral_value(state["leftKnee"], lateral_axis)
+    right_knee = signed_lateral_value(state["rightKnee"], lateral_axis)
+    left_ankle = signed_lateral_value(state["leftAnkle"], lateral_axis)
+    right_ankle = signed_lateral_value(state["rightAnkle"], lateral_axis)
+    return {
+        "inner": left_inner < -LEG_SIDE_KEEP_EPSILON and right_inner > LEG_SIDE_KEEP_EPSILON,
+        "knee": left_knee < -LEG_SIDE_KEEP_EPSILON and right_knee > LEG_SIDE_KEEP_EPSILON,
+        "ankle": (
+            not seated_reference["hasAnkleReference"]
+            or (left_ankle < -LEG_SIDE_KEEP_EPSILON and right_ankle > LEG_SIDE_KEEP_EPSILON)
+        ),
+    }
+
+
 def apply_runtime_leg_close_to_pose(
     bones,
     seated_reference,
@@ -1064,173 +1058,71 @@ def apply_runtime_leg_close_to_pose(
     lateral_axis = seated_reference["lateralAxis"]
     best_left = original_left.copy()
     best_right = original_right.copy()
-    best_score = 1.0e20
-    found_valid = False
+
+    # 元の姿勢(補正前)が既に満たしていない条件は、候補の採否に使わない。
+    # 元の姿勢で足首が左右逆転しているフレームでは、どの回転スケールでも
+    # 「足首が正しい側にある」条件を満たせず、全候補が不採用となって
+    # 補正なしに戻り、条件を満たせるフレームで突然閉じていた。
+    baseline_sides = measure_leg_sides_ok(current, lateral_axis, seated_reference)
+    baseline_gaps_ok = {
+        "innerThighGap": current["innerThighGap"] >= hard_min_inner,
+        "kneeGap": current["kneeGap"] >= hard_min_knee,
+        "ankleGap": current["ankleGap"] >= hard_min_ankle,
+    }
 
     def is_valid_state(state):
-        left_inner = signed_lateral_value(state["leftInner"], lateral_axis)
-        right_inner = signed_lateral_value(state["rightInner"], lateral_axis)
-        left_knee = signed_lateral_value(state["leftKnee"], lateral_axis)
-        right_knee = signed_lateral_value(state["rightKnee"], lateral_axis)
-        left_ankle = signed_lateral_value(state["leftAnkle"], lateral_axis)
-        right_ankle = signed_lateral_value(state["rightAnkle"], lateral_axis)
-        keeps_sides = (
-            left_inner < -LEG_SIDE_KEEP_EPSILON
-            and right_inner > LEG_SIDE_KEEP_EPSILON
-            and left_knee < -LEG_SIDE_KEEP_EPSILON
-            and right_knee > LEG_SIDE_KEEP_EPSILON
-            and (
-                not seated_reference["hasAnkleReference"]
-                or (
-                    left_ankle < -LEG_SIDE_KEEP_EPSILON
-                    and right_ankle > LEG_SIDE_KEEP_EPSILON
-                )
-            )
-        )
+        sides = measure_leg_sides_ok(state, lateral_axis, seated_reference)
+        if not all(sides[key] or not baseline_sides[key] for key in sides):
+            return False
         return (
-            keeps_sides
-            and state["innerThighGap"] >= hard_min_inner
-            and state["kneeGap"] >= hard_min_knee
-            and state["ankleGap"] >= hard_min_ankle
+            (state["innerThighGap"] >= hard_min_inner or not baseline_gaps_ok["innerThighGap"])
+            and (state["kneeGap"] >= hard_min_knee or not baseline_gaps_ok["kneeGap"])
+            and (state["ankleGap"] >= hard_min_ankle or not baseline_gaps_ok["ankleGap"])
         )
 
-    for base_scale in LEG_CLOSE_BASE_SCALES:
-        for offset in LEG_CLOSE_ASYMMETRY_OFFSETS:
-            left_scale = max(0.0, base_scale + offset)
-            right_scale = max(0.0, base_scale - offset)
-            set_pose_bone_quaternion(left_thigh, original_left.copy())
-            set_pose_bone_quaternion(right_thigh, original_right.copy())
-            rotate_pose_bone_local(
-                left_thigh,
-                calibration["leftAxis"],
-                MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * left_scale,
-            )
-            rotate_pose_bone_local(
-                right_thigh,
-                calibration["rightAxis"],
-                MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * right_scale,
-            )
-            bpy.context.view_layer.update()
-            state = measure_leg_gaps(bones, seated_reference)
-            if (
-                state["innerThighGap"]
-                > desired_inner + REFINE_TRIGGER_INNER_GAP_MARGIN
-                or state["kneeGap"]
-                > desired_knee + REFINE_TRIGGER_KNEE_GAP_MARGIN
-            ):
-                left_inner_lateral = signed_lateral_value(
-                    state["leftInner"],
-                    lateral_axis,
-                )
-                right_inner_lateral = signed_lateral_value(
-                    state["rightInner"],
-                    lateral_axis,
-                )
-                left_knee_lateral = signed_lateral_value(
-                    state["leftKnee"],
-                    lateral_axis,
-                )
-                right_knee_lateral = signed_lateral_value(
-                    state["rightKnee"],
-                    lateral_axis,
-                )
-                inner_center = (left_inner_lateral + right_inner_lateral) * 0.5
-                knee_center = (left_knee_lateral + right_knee_lateral) * 0.5
-                desired_inner_half = desired_inner * 0.5
-                desired_knee_half = desired_knee * 0.5
-                desired_left_inner = state["leftInner"] + lateral_axis * (
-                    min(
-                        inner_center - desired_inner_half,
-                        -TARGET_SIDE_CLAMP_EPSILON,
-                    )
-                    - left_inner_lateral
-                )
-                desired_right_inner = state["rightInner"] + lateral_axis * (
-                    max(
-                        inner_center + desired_inner_half,
-                        TARGET_SIDE_CLAMP_EPSILON,
-                    )
-                    - right_inner_lateral
-                )
-                desired_left_knee = state["leftKnee"] + lateral_axis * (
-                    min(
-                        knee_center - desired_knee_half,
-                        -TARGET_SIDE_CLAMP_EPSILON,
-                    )
-                    - left_knee_lateral
-                )
-                desired_right_knee = state["rightKnee"] + lateral_axis * (
-                    max(
-                        knee_center + desired_knee_half,
-                        TARGET_SIDE_CLAMP_EPSILON,
-                    )
-                    - right_knee_lateral
-                )
-                point_toward(
-                    bones["hips"],
-                    left_thigh,
-                    state["leftInner"],
-                    desired_left_inner,
-                    calibration["leftAxis"],
-                    t,
-                )
-                point_toward(
-                    bones["hips"],
-                    right_thigh,
-                    state["rightInner"],
-                    desired_right_inner,
-                    calibration["rightAxis"],
-                    t,
-                )
-                bpy.context.view_layer.update()
-                state = measure_leg_gaps(bones, seated_reference)
-                point_toward(
-                    bones["hips"],
-                    left_thigh,
-                    state["leftKnee"],
-                    desired_left_knee,
-                    calibration["leftAxis"],
-                    t,
-                )
-                point_toward(
-                    bones["hips"],
-                    right_thigh,
-                    state["rightKnee"],
-                    desired_right_knee,
-                    calibration["rightAxis"],
-                    t,
-                )
-                bpy.context.view_layer.update()
-                state = measure_leg_gaps(bones, seated_reference)
-            if not is_valid_state(state):
-                continue
-            inner_penalty = max(0.0, state["innerThighGap"] - desired_inner)
-            knee_penalty = max(0.0, state["kneeGap"] - desired_knee)
-            ankle_bonus = state["ankleGap"] - desired_ankle
-            asym_penalty = (
-                abs(left_scale - right_scale)
-                * SCORE_ASYMMETRY_WEIGHT
-            )
-            score = (
-                state["innerThighGap"] * SCORE_INNER_GAP_WEIGHT
-                + inner_penalty * SCORE_INNER_EXCESS_WEIGHT
-                + state["kneeGap"] * SCORE_KNEE_GAP_WEIGHT
-                + knee_penalty * SCORE_KNEE_EXCESS_WEIGHT
-                - ankle_bonus * SCORE_ANKLE_BONUS_WEIGHT
-                + asym_penalty
-            )
-            if score < best_score:
-                best_score = score
-                best_left = left_thigh.rotation_quaternion.copy()
-                best_right = right_thigh.rotation_quaternion.copy()
-                found_valid = True
-    if found_valid:
-        set_pose_bone_quaternion(left_thigh, best_left)
-        set_pose_bone_quaternion(right_thigh, best_right)
+    def pose_with_scale(scale):
+        set_pose_bone_quaternion(left_thigh, original_left.copy())
+        set_pose_bone_quaternion(right_thigh, original_right.copy())
+        rotate_pose_bone_local(
+            left_thigh,
+            calibration["leftAxis"],
+            MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * scale,
+        )
+        rotate_pose_bone_local(
+            right_thigh,
+            calibration["rightAxis"],
+            MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * scale,
+        )
+        bpy.context.view_layer.update()
+        return measure_leg_gaps(bones, seated_reference)
+
+    def can_close_to(scale):
+        # この回転量まで閉じてよいか。目標間隙より狭くならず、安全条件も満たすこと。
+        state = pose_with_scale(scale)
+        return (
+            is_valid_state(state)
+            and state["innerThighGap"] >= desired_inner
+            and state["kneeGap"] >= desired_knee
+        )
+
+    # 左右対称の回転量を二分探索し、閉じてよい最大の回転量を採用する。
+    # 候補を離散的に選んで条件を満たす候補が無いフレームだけ補正を捨てると、
+    # 条件を満たし始めたフレームで脚が1フレームで閉じるため、
+    # 姿勢だけで連続的に決まる回転量にしている。
+    low = 0.0
+    high = LEG_CLOSE_BASE_SCALES[0]
+    if can_close_to(high):
+        low = high
     else:
-        set_pose_bone_quaternion(left_thigh, original_left)
-        set_pose_bone_quaternion(right_thigh, original_right)
-    bpy.context.view_layer.update()
+        for _ in range(LEG_CLOSE_SCALE_BISECTION_STEPS):
+            middle = (low + high) * 0.5
+            if can_close_to(middle):
+                low = middle
+            else:
+                high = middle
+    pose_with_scale(low)
+    if os.environ.get("SKIRT_LEG_DIAG"):
+        print("[legpick]", round(ui_progress, 3), round(low, 3))
 
 args = sys.argv[sys.argv.index("--") + 1:]
 fbx_path = os.path.abspath(args[0])
@@ -1836,6 +1728,11 @@ for index in range(frame_count):
     )
     restore_leg_pose_quaternions(frame_leg_pose_quaternions)
 progress_log("Body/SKIN評価が完了しました。")
+if os.environ.get("SKIRT_LEGS_ONLY_OUT"):
+    import json as _json
+    with open(os.environ["SKIRT_LEGS_ONLY_OUT"], "w") as _f:
+        _json.dump(leg_landmark_frames, _f)
+    raise SystemExit(0)
 
 if apply_runtime_leg_close:
     skirt_leg_close_differences = []

@@ -491,53 +491,11 @@ const AXIS_CALIBRATION_MIN_ACCEPTABLE_SCORE = -0.05;
 // 軸方向の反転パターン数 正方向と負方向の2パターン
 const AXIS_SIGN_VARIANTS = 2;
 
-// 目標位置調整をトリガーする内股隙間の許容超過マージン
-const REFINE_TRIGGER_INNER_GAP_MARGIN = 0.002;
-
-// 目標位置調整をトリガーする膝隙間の許容超過マージン
-const REFINE_TRIGGER_KNEE_GAP_MARGIN = 0.01;
-
-// 目標脚位置を中央境界でクランプする際の最小離隔イプシロン
-const TARGET_SIDE_CLAMP_EPSILON = 0.001;
-
 // 太もも内転回転角のスケール探索候補リスト 2.4倍から0.2倍まで12段階
 const LEG_CLOSE_BASE_SCALES = [2.40, 2.20, 2.00, 1.80, 1.60, 1.40, 1.20, 1.00, 0.80, 0.60, 0.40, 0.20];
 
-// 左右脚の非対称回転を試行するためのオフセット候補リスト
-const LEG_CLOSE_ASYMMETRY_OFFSETS = [0.0, -0.12, 0.12, -0.22, 0.22];
-
-// 脚閉じ姿勢スコア計算における内股隙間の最小化を重視する重み係数
-const SCORE_INNER_GAP_WEIGHT = 1400;
-
-// 内股隙間が目標値を超過した際に課すペナルティ重み係数
-const SCORE_INNER_EXCESS_WEIGHT = 600;
-
-// 脚閉じ姿勢スコア計算における膝隙間の最小化を重視する重み係数
-const SCORE_KNEE_GAP_WEIGHT = 180;
-
-// 膝隙間が目標値を超過した際に課すペナルティ重み係数
-const SCORE_KNEE_EXCESS_WEIGHT = 80;
-
-// 足首隙間が目標値以下に収まっている場合に与えるボーナス重み係数
-const SCORE_ANKLE_BONUS_WEIGHT = 0.5;
-
-// 左右脚の内転スケール差による非対称性に課すペナルティ重み係数
-const SCORE_ASYMMETRY_WEIGHT = 0.15;
-
-// 探索の早期終了を判定する内股隙間の許容マージン
-const EARLY_ACCEPT_INNER_GAP_MARGIN = 0.0015;
-
-// 探索の早期終了を判定する膝隙間の許容マージン
-const EARLY_ACCEPT_KNEE_GAP_MARGIN = 0.004;
-
-// 探索早期終了判定における内股隙間の重み指数
-const EARLY_BREAK_INNER_WEIGHT = 1000;
-
-// 探索早期終了判定における膝隙間の重み指数
-const EARLY_BREAK_KNEE_WEIGHT = 120;
-
-// 探索早期終了判定におけるスコア基準オフセット値
-const EARLY_BREAK_SCORE_BIAS = 2.0;
+// 脚閉じ回転スケールの二分探索の反復回数
+const LEG_CLOSE_SCALE_BISECTION_STEPS = 14;
 
 // 軸リカバリログの最大出力件数
 const LEG_ADDUCTION_AXIS_RECOVERY_MAX_LOGS = 0;
@@ -1051,11 +1009,6 @@ function applySeatedLegAdductionWithGapLimit(
   const originalLeftQ = leftThigh.quaternion.clone();
   const originalRightQ = rightThigh.quaternion.clone();
 
-  let bestLeftQ = originalLeftQ.clone();
-  let bestRightQ = originalRightQ.clone();
-  let bestScore = Number.POSITIVE_INFINITY;
-  let foundValid = false;
-
   const getLaterals = (state: ReturnType<typeof measureLegGaps>) => ({
     leftInner: getSignedLateralValue(state.leftInnerThighLocal, lateralAxisLocal),
     rightInner: getSignedLateralValue(state.rightInnerThighLocal, lateralAxisLocal),
@@ -1065,150 +1018,85 @@ function applySeatedLegAdductionWithGapLimit(
     rightAnkle: getSignedLateralValue(state.rightAnkleLocal, lateralAxisLocal),
   });
 
-  const isValidState = (state: ReturnType<typeof measureLegGaps>) => {
+  // 内股・膝・足首が、それぞれ左右の正しい側にあるかを部位ごとに返す
+  const measureSidesOk = (state: ReturnType<typeof measureLegGaps>) => {
     const l = getLaterals(state);
-    const keepsSides =
-      l.leftInner < -LEG_SIDE_KEEP_EPSILON &&
-      l.rightInner > LEG_SIDE_KEEP_EPSILON &&
-      l.leftKnee < -LEG_SIDE_KEEP_EPSILON &&
-      l.rightKnee > LEG_SIDE_KEEP_EPSILON &&
-      (!seatedReference.hasAnkleReference || (l.leftAnkle < -LEG_SIDE_KEEP_EPSILON && l.rightAnkle > LEG_SIDE_KEEP_EPSILON));
+    return {
+      inner: l.leftInner < -LEG_SIDE_KEEP_EPSILON && l.rightInner > LEG_SIDE_KEEP_EPSILON,
+      knee: l.leftKnee < -LEG_SIDE_KEEP_EPSILON && l.rightKnee > LEG_SIDE_KEEP_EPSILON,
+      ankle:
+        !seatedReference.hasAnkleReference ||
+        (l.leftAnkle < -LEG_SIDE_KEEP_EPSILON && l.rightAnkle > LEG_SIDE_KEEP_EPSILON),
+    };
+  };
 
+  // 補正前の姿勢が既に満たしていない条件は、回転量の採否に使わない
+  const baselineSides = measureSidesOk(current);
+  const baselineGapsOk = {
+    inner: current.innerThighGap >= hardMinInnerThighGap,
+    knee: current.kneeGap >= hardMinKneeGap,
+    ankle: current.ankleGap >= hardMinAnkleGap,
+  };
+
+  const isValidState = (state: ReturnType<typeof measureLegGaps>) => {
+    const sides = measureSidesOk(state);
+    if (
+      (!sides.inner && baselineSides.inner) ||
+      (!sides.knee && baselineSides.knee) ||
+      (!sides.ankle && baselineSides.ankle)
+    ) {
+      return false;
+    }
     return (
-      keepsSides &&
-      state.innerThighGap >= hardMinInnerThighGap &&
-      state.kneeGap >= hardMinKneeGap &&
-      state.ankleGap >= hardMinAnkleGap
+      (state.innerThighGap >= hardMinInnerThighGap || !baselineGapsOk.inner) &&
+      (state.kneeGap >= hardMinKneeGap || !baselineGapsOk.knee) &&
+      (state.ankleGap >= hardMinAnkleGap || !baselineGapsOk.ankle)
     );
   };
 
-  const baseScales = LEG_CLOSE_BASE_SCALES;
-  const asymOffsets = LEG_CLOSE_ASYMMETRY_OFFSETS;
-
-  for (const baseScale of baseScales) {
-    for (const offset of asymOffsets) {
-      const leftScale = Math.max(0, baseScale + offset);
-      const rightScale = Math.max(0, baseScale - offset);
-
-      leftThigh.quaternion.copy(originalLeftQ);
-      rightThigh.quaternion.copy(originalRightQ);
-
-      const leftAngle = MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * leftScale;
-      const rightAngle = MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * rightScale;
-
-      leftThigh.quaternion.multiply(
-        new THREE.Quaternion().setFromAxisAngle(resolvedCalibration.leftAxis, leftAngle)
-      ).normalize();
-      rightThigh.quaternion.multiply(
-        new THREE.Quaternion().setFromAxisAngle(resolvedCalibration.rightAxis, rightAngle)
-      ).normalize();
-      root.updateMatrixWorld(true);
-
-      let state = measureLegGaps(hips, bones, seatedReference);
-
-      if (state.innerThighGap > desiredInnerThighGap + REFINE_TRIGGER_INNER_GAP_MARGIN || state.kneeGap > desiredKneeGap + REFINE_TRIGGER_KNEE_GAP_MARGIN) {
-        const applyWorldRotationToBone = (bone: THREE.Object3D, deltaWorld: THREE.Quaternion) => {
-          const parentWorldQ = bone.parent
-            ? bone.parent.getWorldQuaternion(new THREE.Quaternion())
-            : new THREE.Quaternion();
-          const parentWorldInv = parentWorldQ.clone().invert();
-          const deltaLocal = parentWorldInv.multiply(deltaWorld.clone()).multiply(parentWorldQ);
-          bone.quaternion.premultiply(deltaLocal).normalize();
-        };
-
-        const localToWorld = (localPoint: THREE.Vector3) => localPoint.clone().applyMatrix4(hips.matrixWorld);
-        const pointToward = (
-          thigh: THREE.Object3D,
-          currentLocal: THREE.Vector3,
-          desiredLocal: THREE.Vector3,
-          fallbackAxisLocal: THREE.Vector3
-        ) => {
-          const thighWorld = thigh.getWorldPosition(new THREE.Vector3());
-          const currentWorld = localToWorld(currentLocal);
-          const desiredWorld = localToWorld(desiredLocal);
-          const currentDir = currentWorld.sub(thighWorld).normalize();
-          const desiredDir = desiredWorld.sub(thighWorld).normalize();
-          const axis = new THREE.Vector3().crossVectors(currentDir, desiredDir);
-          const angle = currentDir.angleTo(desiredDir);
-          if (!Number.isFinite(angle) || angle <= DIRECTION_ALIGNMENT_MIN_ANGLE) return;
-          const axisWorld = axis.lengthSq() > CROSS_AXIS_MIN_LENGTH_SQ
-            ? axis.normalize()
-            : fallbackAxisLocal.clone().applyQuaternion(thigh.getWorldQuaternion(new THREE.Quaternion())).normalize();
-          const delta = new THREE.Quaternion().setFromAxisAngle(axisWorld, Math.min(angle, MAX_WORLD_KNEE_ALIGN_ANGLE * t));
-          applyWorldRotationToBone(thigh, delta);
-        };
-
-        const l = getLaterals(state);
-        const innerCenter = (l.leftInner + l.rightInner) * 0.5;
-        const kneeCenter = (l.leftKnee + l.rightKnee) * 0.5;
-        const desiredInnerHalf = desiredInnerThighGap * 0.5;
-        const desiredKneeHalf = desiredKneeGap * 0.5;
-
-        const desiredLeftInnerLocal = state.leftInnerThighLocal.clone().add(
-          lateralAxisLocal.clone().multiplyScalar(Math.min(innerCenter - desiredInnerHalf, -TARGET_SIDE_CLAMP_EPSILON) - l.leftInner)
-        );
-        const desiredRightInnerLocal = state.rightInnerThighLocal.clone().add(
-          lateralAxisLocal.clone().multiplyScalar(Math.max(innerCenter + desiredInnerHalf, TARGET_SIDE_CLAMP_EPSILON) - l.rightInner)
-        );
-        const desiredLeftKneeLocal = state.leftKneeLocal.clone().add(
-          lateralAxisLocal.clone().multiplyScalar(Math.min(kneeCenter - desiredKneeHalf, -TARGET_SIDE_CLAMP_EPSILON) - l.leftKnee)
-        );
-        const desiredRightKneeLocal = state.rightKneeLocal.clone().add(
-          lateralAxisLocal.clone().multiplyScalar(Math.max(kneeCenter + desiredKneeHalf, TARGET_SIDE_CLAMP_EPSILON) - l.rightKnee)
-        );
-
-        pointToward(leftThigh, state.leftInnerThighLocal, desiredLeftInnerLocal, resolvedCalibration.leftAxis);
-        pointToward(rightThigh, state.rightInnerThighLocal, desiredRightInnerLocal, resolvedCalibration.rightAxis);
-        root.updateMatrixWorld(true);
-        state = measureLegGaps(hips, bones, seatedReference);
-        pointToward(leftThigh, state.leftKneeLocal, desiredLeftKneeLocal, resolvedCalibration.leftAxis);
-        pointToward(rightThigh, state.rightKneeLocal, desiredRightKneeLocal, resolvedCalibration.rightAxis);
-        root.updateMatrixWorld(true);
-        state = measureLegGaps(hips, bones, seatedReference);
-      }
-
-      if (!isValidState(state)) {
-        continue;
-      }
-
-      const innerPenalty = Math.max(0, state.innerThighGap - desiredInnerThighGap);
-      const kneePenalty = Math.max(0, state.kneeGap - desiredKneeGap);
-      const ankleBonus = state.ankleGap - desiredAnkleGap;
-      const asymPenalty = Math.abs(leftScale - rightScale) * SCORE_ASYMMETRY_WEIGHT;
-      const score =
-        state.innerThighGap * SCORE_INNER_GAP_WEIGHT +
-        innerPenalty * SCORE_INNER_EXCESS_WEIGHT +
-        state.kneeGap * SCORE_KNEE_GAP_WEIGHT +
-        kneePenalty * SCORE_KNEE_EXCESS_WEIGHT -
-        ankleBonus * SCORE_ANKLE_BONUS_WEIGHT +
-        asymPenalty;
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestLeftQ = leftThigh.quaternion.clone();
-        bestRightQ = rightThigh.quaternion.clone();
-        foundValid = true;
-      }
-
-      if (state.innerThighGap <= desiredInnerThighGap + EARLY_ACCEPT_INNER_GAP_MARGIN && state.kneeGap <= desiredKneeGap + EARLY_ACCEPT_KNEE_GAP_MARGIN) {
-        bestLeftQ = leftThigh.quaternion.clone();
-        bestRightQ = rightThigh.quaternion.clone();
-        foundValid = true;
-        break;
-      }
-    }
-    if (foundValid && bestScore < desiredInnerThighGap * EARLY_BREAK_INNER_WEIGHT + desiredKneeGap * EARLY_BREAK_KNEE_WEIGHT + EARLY_BREAK_SCORE_BIAS) {
-      break;
-    }
-  }
-
-  if (foundValid) {
-    leftThigh.quaternion.copy(bestLeftQ);
-    rightThigh.quaternion.copy(bestRightQ);
-  } else {
+  const poseWithScale = (scale: number) => {
     leftThigh.quaternion.copy(originalLeftQ);
     rightThigh.quaternion.copy(originalRightQ);
+    const angle = MAX_THIGH_ADDUCTION_LOCAL_ANGLE * t * scale;
+    leftThigh.quaternion.multiply(
+      new THREE.Quaternion().setFromAxisAngle(resolvedCalibration.leftAxis, angle)
+    ).normalize();
+    rightThigh.quaternion.multiply(
+      new THREE.Quaternion().setFromAxisAngle(resolvedCalibration.rightAxis, angle)
+    ).normalize();
+    root.updateMatrixWorld(true);
+    return measureLegGaps(hips, bones, seatedReference);
+  };
+
+  // この回転量まで閉じてよいか。目標間隔より狭くならず、安全条件も満たすこと
+  const canCloseTo = (scale: number) => {
+    const state = poseWithScale(scale);
+    return (
+      isValidState(state) &&
+      state.innerThighGap >= desiredInnerThighGap &&
+      state.kneeGap >= desiredKneeGap
+    );
+  };
+
+  // 左右対称の回転量を二分探索し、閉じてよい最大の回転量を採用する。
+  // 離散候補から選び、条件を満たす候補が無いフレームだけ補正を捨てると、
+  // 条件を満たし始めたフレームで脚が1フレームで閉じてしまうため、
+  // 姿勢だけで連続的に決まる回転量にしている(scripts/create_skirt_body_context.py と同じ手順)
+  let low = 0;
+  let high = LEG_CLOSE_BASE_SCALES[0];
+  if (canCloseTo(high)) {
+    low = high;
+  } else {
+    for (let step = 0; step < LEG_CLOSE_SCALE_BISECTION_STEPS; step += 1) {
+      const middle = (low + high) * 0.5;
+      if (canCloseTo(middle)) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
   }
+  poseWithScale(low);
   root.updateMatrixWorld(true);
 }
 

@@ -163,7 +163,7 @@ python scripts/run_skirt_pipeline.py --steps train,glb
 
 - 画像は候補ごとに6視点（立位・遷移・座位 × 正面・側面）で、`base` も含む。`docs/skirt_length_qa/` は作業用でコミットしない（`.gitignore` 済み）。
 - 承認結果は `public/models/skirt_length_release_manifest.json` の `approved_by` / `image_qa` に記録され、`public/models/skirt_length_release.json` が `approved` になる。
-- 直近の承認: 2026-12-11、Yanai SHIN、候補 `length_025` / `length_050`（腰まわり修正後の context。承認画像は `docs/skirt_length_qa/rendered` の18枚）。GLBには `Style_base` / `Style_length_025` / `Style_length_050` が入る（約57.7MB）。
+- 直近の承認: 2026-12-11、Yanai SHIN、候補 `length_025` / `length_050`（脚閉じ補正の修正後の context(§6.3)。承認画像は `docs/skirt_length_qa/rendered` の18枚）。GLBには `Style_base` / `Style_length_025` / `Style_length_050` が入る（約57.7MB）。
 - 現状は承認済み（上記）。context を再生成すると承認は無効になり、再度の目視と承認が必要。
 
 ## 8. 実行環境

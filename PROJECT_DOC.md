@@ -607,6 +607,7 @@ StandToSit_model.fbx
   → create_skirt_body_context.py        幾何教師・身体特徴量（pkl）
   → train_skirt_sitting_dnn.py          残差 DNN の学習
   → skirt_animation_dnn_morph_fixed.py  Shape Key 化 → skirt_mesh_sitting_animation.glb
+  → smooth-skirt-normals.mjs            法線をフラット→滑らかに置換（面のゴツゴツ解消）
   → optimize-skirt-glb.mjs              モーフターゲットを meshopt 圧縮（配信用）
   → approve_skirt_length_release.py     Length 候補の数値・画像 QA 後に承認
 ```
@@ -614,7 +615,7 @@ StandToSit_model.fbx
 - 一括実行: `python scripts/run_skirt_pipeline.py --steps context,render,train,glb`
 - 計測・診断: `measure_skirt_cloth_metrics.py`、`measure_skirt_crotch_exposure.py`、`render_skirt_*.py`、`inspect_glb_morph_animation.py`、`predict_skirt_deformation.py`
 - Length 候補（+25% / +50%）は承認ゲートを通ったものだけが公開される
-- GLB を再生成したら、コミット前に `node scripts/optimize-skirt-glb.mjs` で圧縮する（誤差は最大 0.001 単位で見た目に影響しない）。圧縮済み GLB は `inspect_glb_morph_viewer.html` や `inspect_glb_morph_animation.py` では開けないので、診断は圧縮前の GLB で行う
+- GLB を再生成したら、コミット前に `node scripts/smooth-skirt-normals.mjs 生成GLB`（法線を滑らかにする）→ `node scripts/optimize-skirt-glb.mjs`（圧縮）の順に通す。生成直後のGLBは三角形ごとに頂点が複製され法線が面法線(フラット)なので、そのまま表示するとスカート中央が面ごとにゴツゴツ盛り上がって見える（誤差は最大 0.001 単位で見た目に影響しない）。圧縮済み GLB は `inspect_glb_morph_viewer.html` や `inspect_glb_morph_animation.py` では開けないので、診断は圧縮前の GLB で行う
 - 読み込みの高速化: `ClothSimulator` は FBX と GLB を同時にダウンロードし（`preload`）、読み込み中は進捗（%）を表示する。スマホ回線ではダウンロード量が表示までの待ち時間の大半を占める
 - 実行環境、教師データの作り方、Length の公開ゲート、残課題は [docs/SKIRT_CLOTH_REPORT.md](docs/SKIRT_CLOTH_REPORT.md) を参照
 
@@ -783,6 +784,7 @@ lint は現在、エラー・警告とも 0 件です。
 
 - `/cloth-sim` はログイン不要で開けます（ダッシュボード配下ではないため）。
 - スカートの生成途中成果物（学習チェックポイント、`.npz`、`.blend` など）は `public/models/` に作られます。コミットしないでください。
+- スカートの「盛り上がり」の正体は、GLBの法線が面ごとのフラットシェーディングだったこと(粗い教師メッシュの面がそのまま見えていた)。形状(位置)は教師データと一致していて正常。`smooth-skirt-normals.mjs` で、同位置の頂点を溶接して姿勢ごとに滑らかな法線へ置換して解消した。
 - 座位で太ももの肌がスカートの前面に小さく透ける(肌色の点)のは、ブラウザ側の太ももと教師データの身体のごくわずかなずれが原因。`ClothSimulator.tsx` のスカート材質に `polygonOffset`(`SKIRT_POLYGON_OFFSET_*`)を設定して隠している。根本対策は、教師データのクリアランスを増やして GLB を再生成すること。
 - 過去に追加した `skirt_body_context_for_dnn.pkl`（約 75MB）は、Git の履歴にはまだ残っています。
 - `app/api/nine-ogp/[shareId]/route.ts` は `POST /api/createNine` の主経路とは別の補助実装です。直接呼ばれることは通常ありません。

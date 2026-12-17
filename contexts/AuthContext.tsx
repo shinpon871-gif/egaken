@@ -17,17 +17,20 @@ const AuthContext = createContext<AuthContextType>({
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [isClient, setIsClient] = useState(false);
   const [user, setUser] = useState<User | null | undefined>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | undefined>(undefined);
 
   useEffect(() => {
-    setIsClient(true);
-
     if (!auth) {
-      setLoading(false);
-      return;
+      // 初回描画(loading: true)を変えないため、effect 内で同期的に setState せず次のタスクで反映する
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const unsubscribe = onAuthStateChanged(
@@ -45,11 +48,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => unsubscribe();
   }, []);
-
-  // クライアントサイドで初期化されるまで何も表示しない、またはローディング状態を表示
-  if (!isClient) {
-    return <AuthContext.Provider value={{ user: null, loading: true, error: undefined }}>{children}</AuthContext.Provider>;
-  }
 
   return (
     <AuthContext.Provider value={{ user, loading, error }}>

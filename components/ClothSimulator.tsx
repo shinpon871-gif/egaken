@@ -1829,7 +1829,8 @@ export default function ClothSimulator() {
 
   return (
     <div className="absolute inset-0 w-full h-full bg-[#0f172a] overflow-hidden select-none">
-      {/* 3次元キャンバス領域 */}
+      {/* 3次元キャンバス領域(スマホ縦画面では上側55%に収め、下側の操作パネルと重ならないようにする) */}
+      <div className="absolute inset-0 portrait:max-md:bottom-[45%]">
       <Canvas
         shadows
         camera={{ position: CAMERA_INITIAL_POSITION, fov: CAMERA_FOV }}
@@ -1863,10 +1864,14 @@ export default function ClothSimulator() {
 
         <OrbitControls makeDefault enablePan={true} enableZoom={true} enableRotate={true} target={ORBIT_CONTROLS_TARGET} />
       </Canvas>
+      </div>
 
-      {/* 右側のメイン操作コントロールパネル */}
-      <div className="pointer-events-none absolute inset-0 flex items-start justify-end p-4">
-        <div className="pointer-events-auto rounded-2xl border border-slate-700/40 bg-slate-900/90 p-4 shadow-2xl backdrop-blur-md style-panel" style={{ width: CONTROL_PANEL_WIDTH }}>
+      {/* 操作コントロールパネル(PC・横向き: 右上に重ねる / スマホ縦画面: 下側45%に固定してスクロール) */}
+      <div className="pointer-events-none absolute inset-0 flex items-start justify-end p-4 portrait:max-md:top-[55%] portrait:max-md:justify-center portrait:max-md:p-2">
+        <div
+          className="pointer-events-auto rounded-2xl border border-slate-700/40 bg-slate-900/90 p-4 shadow-2xl backdrop-blur-md style-panel portrait:max-md:max-h-full portrait:max-md:overflow-y-auto"
+          style={{ width: CONTROL_PANEL_WIDTH, maxWidth: '100%' }}
+        >
           {/* 座る立つアニメーションボタン */}
           <div className="mb-4 bg-slate-950/40 p-2.5 rounded-xl border border-slate-800">
             <div className="text-xs font-medium text-slate-400 mb-2">Animation Triggers</div>

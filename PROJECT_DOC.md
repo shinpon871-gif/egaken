@@ -22,7 +22,7 @@
     - [nineShares コレクション](#nineshares-コレクション)
     - [users コレクション](#users-コレクション)
   - [主要画面](#主要画面)
-    - [`/`](#)
+    - [`/`](https://nextjs.org/docs/app)
     - [`/login`](#login)
     - [`/home`](#home)
     - [`/history`](#history)
@@ -48,7 +48,7 @@
   - [週間お題機能](#週間お題機能)
   - [スカートシミュレータ機能](#スカートシミュレータ機能)
   - [9選機能](#9選機能)
-    - [概要](#概要-1)
+    - [9選機能の概要](#9選機能の概要)
     - [現在のフロー](#現在のフロー)
     - [生成画像仕様](#生成画像仕様)
     - [関連ファイル](#関連ファイル)
@@ -126,30 +126,29 @@
 
 ### セットアップ手順
 
-1. 依存関係をインストール
+１：依存関係をインストール
 
 ```bash
 npm install
 ```
 
-2. ルートに `.env.local` を作成し、必要な環境変数を設定
-
-3. ローカル開発では以下のいずれかで Admin SDK を有効化
+２：ルートに `.env.local` を作成し、必要な環境変数を設定
+３：ローカル開発では以下のいずれかで Admin SDK を有効化
 
 - ルートにサービスアカウント JSON を置く
 - `FIREBASE_SERVICE_ACCOUNT_KEY` に JSON 文字列を設定する
 
-4. Firebase Console で Authentication / Firestore / Storage を有効化
+４：Firebase Console で Authentication / Firestore / Storage を有効化
 
-5. Storage に CORS を設定
+５：Storage に CORS を設定
 
-6. 開発サーバーを起動
+６：開発サーバーを起動
 
 ```bash
 npm run dev
 ```
 
-7. ブラウザで `http://localhost:3000` を開く
+７：ブラウザで `http://localhost:3000` を開く
 
 ---
 
@@ -617,7 +616,7 @@ StandToSit_model.fbx
 
 ## 9選機能
 
-### 概要
+### 9選機能の概要
 
 履歴画面から投稿を 9 枚選び、3x3 グリッドの共有画像を生成します。
 
@@ -745,7 +744,8 @@ egaken/
 │   ├── convert-fbx-to-glb.mjs / debug-glb.mjs  # FBX→GLB 変換と確認用
 │   └── *skirt*.py                              # スカートデータ生成・計測・承認パイプライン
 └── types/
-    └── three-skeletonutils.d.ts                # three の SkeletonUtils 型宣言```
+    └── three-skeletonutils.d.ts                # three の SkeletonUtils 型宣言
+  ```
 
 ---
 

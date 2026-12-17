@@ -6,9 +6,9 @@ import { CreateRecordForm } from '@/components/CreateRecordForm';
 import { RecordList } from '@/components/RecordList';
 import { StatsDisplay } from '@/components/StatsDisplay';
 
-// スカートシミュレータの導線は、形状の不具合(座位でスカートが盛り上がる)が直るまで非公開にする。
-// 公開するときは環境変数 NEXT_PUBLIC_SHOW_CLOTH_SIM=true を設定する(未設定なら非表示)。
-const SHOW_CLOTH_SIM_BUTTON = process.env.NEXT_PUBLIC_SHOW_CLOTH_SIM === 'true';
+// スカートシミュレータの導線。座位の盛り上がりが直ったので、既定で表示する。
+// 非表示に戻すときは、環境変数 NEXT_PUBLIC_SHOW_CLOTH_SIM=false を設定する。
+const SHOW_CLOTH_SIM_BUTTON = process.env.NEXT_PUBLIC_SHOW_CLOTH_SIM !== 'false';
 
 export default function HomePage() {
   const router = useRouter();

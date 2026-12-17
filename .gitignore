@@ -50,3 +50,8 @@ references
 /docs/skirt_length_qa/
 /docs/skirt_sync_qa
 /docs/slides
+
+# public/models のうち、アプリが実行時に使わないもの(スカートパイプラインの作業用。手元には残す)
+/public/models/skirt_body_context_for_dnn.pkl
+/public/models/StandToSit.fbx
+/public/models/inspect_glb_morph_viewer.html

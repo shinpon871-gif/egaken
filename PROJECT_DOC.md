@@ -683,7 +683,7 @@ egaken/
 │   ├── vercel.svg                              # 補助 SVG
 │   └── window.svg                              # 補助 SVG
 └── scripts/
-    └── generate-top-ogp.js                     # トップ OGP 生成スクリプト
+    └── generate-top-ogp.mjs                    # トップ OGP 生成スクリプト
 ```
 
 ---

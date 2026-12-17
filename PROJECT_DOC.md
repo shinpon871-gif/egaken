@@ -165,6 +165,7 @@ NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
 NEXT_PUBLIC_FIREBASE_APP_ID=...
 OPENAI_API_KEY=...
 FIREBASE_SERVICE_ACCOUNT_KEY='{"type":"service_account",...}'
+NEXT_PUBLIC_SHOW_CLOTH_SIM=true   # 任意。ホームにスカートシミュレータのボタンを出す（未設定なら非表示）
 ```
 
 用途は以下の通りです。
@@ -172,6 +173,7 @@ FIREBASE_SERVICE_ACCOUNT_KEY='{"type":"service_account",...}'
 - `NEXT_PUBLIC_FIREBASE_*`: クライアント SDK 初期化用
 - `OPENAI_API_KEY`: AI コメント生成 API 用
 - `FIREBASE_SERVICE_ACCOUNT_KEY`: サーバー側 Admin SDK 初期化用
+- `NEXT_PUBLIC_SHOW_CLOTH_SIM`: `true` のときだけ、ホームにスカートシミュレータのボタンを表示する。座位でスカートが盛り上がる不具合が直るまで、本番では設定しない（`/cloth-sim` の URL 自体は開ける）
 
 補足:
 
@@ -355,7 +357,7 @@ gcloud storage buckets update gs://<your-bucket> --cors-file=cors.json
 - 統計表示
 - 新規投稿フォームの開閉
 - 投稿一覧表示
-- スカートシミュレータ(先頭・目立つ配色)、今日の記録、ヒストリー、成長、プロフィールへの導線
+- スカートシミュレータ(先頭・目立つ配色。`NEXT_PUBLIC_SHOW_CLOTH_SIM=true` のときだけ表示)、今日の記録、ヒストリー、成長、プロフィールへの導線
 
 ### `/history`
 

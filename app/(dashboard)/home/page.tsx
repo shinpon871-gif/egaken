@@ -6,6 +6,10 @@ import { CreateRecordForm } from '@/components/CreateRecordForm';
 import { RecordList } from '@/components/RecordList';
 import { StatsDisplay } from '@/components/StatsDisplay';
 
+// スカートシミュレータの導線は、形状の不具合(座位でスカートが盛り上がる)が直るまで非公開にする。
+// 公開するときは環境変数 NEXT_PUBLIC_SHOW_CLOTH_SIM=true を設定する(未設定なら非表示)。
+const SHOW_CLOTH_SIM_BUTTON = process.env.NEXT_PUBLIC_SHOW_CLOTH_SIM === 'true';
+
 export default function HomePage() {
   const router = useRouter();
   const [showForm, setShowForm] = useState(false);
@@ -38,6 +42,7 @@ export default function HomePage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:justify-center sm:items-stretch w-full max-w-3xl mx-auto">
         {!showForm && (
           <>
+            {SHOW_CLOTH_SIM_BUTTON && (
             <button
               onClick={() => router.push('/cloth-sim')}
               className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-fuchsia-500 to-pink-500 px-3 py-2 text-sm font-bold text-white shadow-lg ring-2 ring-pink-300 transition hover:from-fuchsia-600 hover:to-pink-600 active:scale-95 text-center"
@@ -45,6 +50,7 @@ export default function HomePage() {
               <span className="text-lg">👗</span>
               スカートシミュレータ
             </button>
+            )}
             <button
               onClick={() => setShowForm(true)}
               className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-sm font-semibold text-white shadow-md transition hover:bg-orange-600 active:scale-95 text-center"

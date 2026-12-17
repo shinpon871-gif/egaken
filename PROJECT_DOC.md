@@ -31,6 +31,7 @@
     - [`/record/[recordId]`](#recordrecordid)
     - [`/share/[recordId]`](#sharerecordid)
     - [`/nine/[shareId]`](#nineshareid)
+    - [`/cloth-sim`](#cloth-sim)
     - [`/debug-storage`](#debug-storage)
     - [`/debug-theme`](#debug-theme)
   - [主要API](#主要api)
@@ -45,6 +46,7 @@
   - [OGP・SNS共有](#ogpsns共有)
   - [AIコメント機能](#aiコメント機能)
   - [週間お題機能](#週間お題機能)
+  - [スカートシミュレータ機能](#スカートシミュレータ機能)
   - [9選機能](#9選機能)
     - [概要](#概要-1)
     - [現在のフロー](#現在のフロー)
@@ -69,7 +71,7 @@
 
 えがけんは、お絵描きの練習を日々記録し、あとから振り返り、SNSで共有できる Next.js ベースの Web アプリです。
 
-現在の実装では、認証、画像付き投稿、投稿一覧、コメント編集・削除、AI応援コメント、週間お題、成長表示、X 共有、単一投稿 OGP、9選生成と共有まで一通り動作します。
+現在の実装では、認証、画像付き投稿、投稿一覧、コメント編集・削除、AI応援コメント、週間お題、成長表示、X 共有、単一投稿 OGP、9選生成と共有、3D スカートシミュレータまで一通り動作します。
 
 ---
 
@@ -87,6 +89,7 @@
 - 投稿詳細ページと共有ページの表示
 - OGP 画像の動的生成と X 共有
 - 任意の 9 投稿から 9選画像を生成し共有
+- 3D キャラクターの立ち↔座りに追従するスカートシミュレータ（`/cloth-sim`、ホームのボタンから遷移）
 - Storage 動作確認用のデバッグ画面
 - 週間お題確認用のデバッグ画面
 
@@ -103,6 +106,8 @@
 | ストレージ | Firebase Storage |
 | サーバー処理 | Next.js App Router Route Handlers |
 | 画像処理 | sharp, react-easy-crop |
+| 3D 表示 | three, @react-three/fiber, @react-three/drei |
+| スカートデータ生成（オフライン） | Python（Blender 5.x, PyTorch） |
 | AI | OpenAI API |
 | 開発補助 | ESLint 9, PostCSS |
 | 動作前提 | Node.js 24.x |
@@ -351,7 +356,7 @@ gcloud storage buckets update gs://<your-bucket> --cors-file=cors.json
 - 統計表示
 - 新規投稿フォームの開閉
 - 投稿一覧表示
-- ヒストリー、成長、プロフィールへの導線
+- ヒストリー、成長、プロフィール、スカートシミュレータへの導線
 
 ### `/history`
 
@@ -388,6 +393,14 @@ gcloud storage buckets update gs://<your-bucket> --cors-file=cors.json
 
 - 9選画像の共有ページ
 - X 投稿導線あり
+
+### `/cloth-sim`
+
+- 3D キャラクターとスカートのシミュレータ（`components/ClothSimulator.tsx`）。ログイン不要で開ける（ダッシュボード外のルート）
+- 立ち↔座りの Pose シーク・自動再生、座位の脚閉じ補正、立位の腕外開き補正
+- スカート丈（Length、base〜+50%）のスライダー、部位別カラー、ワイヤーフレーム表示
+- 左下の「← メインメニュー」から `/home` に戻る
+- 詳細は [スカートシミュレータ機能](#スカートシミュレータ機能)
 
 ### `/debug-storage`
 
@@ -565,6 +578,43 @@ OGP 画像の注意点:
 
 ---
 
+## スカートシミュレータ機能
+
+立ち→座る→立ち上がる動作に追従するスカートを、ブラウザ上の 3D で表示する機能です。ランタイムで物理計算はせず、**オフラインで衝突回避済みの教師形状を作り、Shape Key（モーフ）として GLB に焼いたデータを再生**します。
+
+### ランタイムで使うファイル（`public/models/`）
+
+| ファイル | 用途 |
+| --- | --- |
+| `StandToSit_model.fbx` | キャラクター本体とアニメーション |
+| `skirt_mesh_sitting_animation.glb` | スカートのモーフアニメーション（Length 候補を含む） |
+| `skirt_deformation.json` | スカート変形データ（`ClothSimulator` が import） |
+| `skirt_length_release.json` | 承認済み Length 候補の公開情報（同上） |
+| `skirt_length_release_manifest.json` | Length 承認状態の manifest（承認スクリプトが参照） |
+
+次のファイルはパイプラインの作業用で、アプリは使いません。手元には置きますが `.gitignore` で Git 管理外にしており、デプロイにも含まれません。
+
+- `skirt_body_context_for_dnn.pkl`（身体特徴量。約 75MB）
+- `StandToSit.fbx`
+- `inspect_glb_morph_viewer.html`（GLB の確認用ビューア。ローカルで `/models/inspect_glb_morph_viewer.html` から開く）
+
+### データ生成パイプライン（`scripts/`）
+
+```text
+StandToSit_model.fbx
+  → create_skirt_body_context.py        幾何教師・身体特徴量（pkl）
+  → train_skirt_sitting_dnn.py          残差 DNN の学習
+  → skirt_animation_dnn_morph_fixed.py  Shape Key 化 → skirt_mesh_sitting_animation.glb
+  → approve_skirt_length_release.py     Length 候補の数値・画像 QA 後に承認
+```
+
+- 一括実行: `python scripts/run_skirt_pipeline.py --steps context,render,train,glb`
+- 計測・診断: `measure_skirt_cloth_metrics.py`、`measure_skirt_crotch_exposure.py`、`render_skirt_*.py`、`inspect_glb_morph_animation.py`、`predict_skirt_deformation.py`
+- Length 候補（+25% / +50%）は承認ゲートを通ったものだけが公開される
+- 実行環境、教師データの作り方、Length の公開ゲート、残課題は [docs/SKIRT_CLOTH_REPORT.md](docs/SKIRT_CLOTH_REPORT.md) を参照
+
+---
+
 ## 9選機能
 
 ### 概要
@@ -642,6 +692,8 @@ egaken/
 │   ├── api/nine-ogp/[shareId]/route.ts         # 9選補助 API
 │   ├── api/og/[recordId]/route.tsx             # 投稿 OGP 生成 API
 │   ├── auth/login/page.tsx                     # `/login` への転送ページ
+│   ├── cloth-sim/layout.tsx                    # スカートシミュレータのメタデータ
+│   ├── cloth-sim/page.tsx                      # スカートシミュレータ画面
 │   ├── nine/page.tsx                           # 空の補助ページ
 │   ├── nine/[shareId]/layout.tsx               # 9選レイアウト
 │   ├── nine/[shareId]/page.tsx                 # 9選共有ページ
@@ -651,6 +703,7 @@ egaken/
 ├── assets/
 │   └── badge_ogp.png                           # 補助画像
 ├── components/
+│   ├── ClothSimulator.tsx                      # 3D スカートシミュレータ本体
 │   ├── CreateRecordForm.tsx                    # 投稿作成フォーム
 │   ├── FirebaseSecurityDiagnostic.tsx          # Storage 診断 UI
 │   ├── HistoryGrid.tsx                         # 9選選択グリッド
@@ -662,7 +715,6 @@ egaken/
 │   └── StatsDisplay.tsx                        # 統計表示
 ├── contexts/
 │   └── AuthContext.tsx                         # 認証状態共有
-├── hooks/                                      # 現在は空
 ├── lib/
 │   ├── firebase.ts                             # Firebase クライアント初期化
 │   ├── firebaseAdmin.ts                        # Firebase Admin 初期化
@@ -671,20 +723,29 @@ egaken/
 │   ├── stats.ts                                # 統計計算
 │   ├── twitter.ts                              # X 投稿文生成
 │   └── utils.ts                                # 共通ユーティリティ
+├── docs/
+│   ├── PASSWORD_RESET_IMPLEMENTATION.md        # パスワードリセット実装メモ
+│   ├── PASSWORD_RESET_TESTS.md                 # パスワードリセットのテスト
+│   └── SKIRT_CLOTH_REPORT.md                   # スカート制御・Length・公開ゲートのまとめ
 ├── public/
 │   ├── egaken.png                              # アイコン画像
 │   ├── file.svg                                # 補助 SVG
 │   ├── globe.svg                               # 補助 SVG
 │   ├── next.svg                                # 補助 SVG
+│   ├── models/                                 # スカートシミュレータ用モデル・データ
 │   ├── ogp.png                                 # フォールバック OGP
 │   ├── top-ogp.png                             # トップ OGP
 │   ├── top-ogp_test.png                        # OGP テスト出力
 │   ├── top-ogp_tmp.png                         # OGP 一時出力
 │   ├── vercel.svg                              # 補助 SVG
 │   └── window.svg                              # 補助 SVG
-└── scripts/
-    └── generate-top-ogp.mjs                    # トップ OGP 生成スクリプト
-```
+├── scripts/
+│   ├── generate-top-ogp.mjs                    # トップ OGP 生成スクリプト
+│   ├── analyze-fbx-bones.mjs / inspect-fbx-meshes.mjs  # FBX の調査用
+│   ├── convert-fbx-to-glb.mjs / debug-glb.mjs  # FBX→GLB 変換と確認用
+│   └── *skirt*.py                              # スカートデータ生成・計測・承認パイプライン
+└── types/
+    └── three-skeletonutils.d.ts                # three の SkeletonUtils 型宣言```
 
 ---
 
@@ -696,6 +757,8 @@ npm run build
 npm start
 npm run lint
 ```
+
+lint は現在、エラー・警告とも 0 件です。
 
 ---
 
@@ -712,6 +775,9 @@ npm run lint
 
 ## 既知の注意点
 
+- `/cloth-sim` はログイン不要で開けます（ダッシュボード配下ではないため）。
+- スカートの生成途中成果物（学習チェックポイント、`.npz`、`.blend` など）は `public/models/` に作られます。コミットしないでください。
+- 過去に追加した `skirt_body_context_for_dnn.pkl`（約 75MB）は、Git の履歴にはまだ残っています。
 - `app/api/nine-ogp/[shareId]/route.ts` は `POST /api/createNine` の主経路とは別の補助実装です。直接呼ばれることは通常ありません。
 - `app/nine/page.tsx` は実質空ファイルです。`/nine` への直接アクセスは想定していません。
 

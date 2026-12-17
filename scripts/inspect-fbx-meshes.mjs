@@ -2,7 +2,6 @@
 
 import fs from 'fs';
 import * as path from 'path';
-import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 
 // FileReader polyfill

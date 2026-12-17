@@ -1,5 +1,4 @@
 import fs from 'fs';
-import * as THREE from 'three';
 
 if (typeof globalThis.FileReader === 'undefined') {
   class NodeFileReader {

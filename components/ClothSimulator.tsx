@@ -437,9 +437,6 @@ const TARGET_INNER_THIGH_GAP_RATIO_AT_FULL_CLOSE = 0.010;
 // 脚閉じ完了時における着席基準膝間隔に対する目標隙間比率 2%
 const TARGET_KNEE_GAP_RATIO_AT_FULL_CLOSE = 0.02;
 
-// 脚閉じ完了時における着席基準足首間隔に対する目標隙間比率 20%
-const TARGET_ANKLE_GAP_RATIO_AT_FULL_CLOSE = 0.20;
-
 // 着席基準内股間隔に対する安全ガード用ハード下限比率 1%
 const HARD_MIN_INNER_THIGH_GAP_RATIO_FROM_SIT_POSE = 0.010;
 
@@ -452,9 +449,6 @@ const HARD_MIN_ANKLE_GAP_RATIO_FROM_SIT_POSE = 0.10;
 // 太ももボーンを内転回転させるローカル最大回転角度 17.5度
 const MAX_THIGH_ADDUCTION_LOCAL_ANGLE = THREE.MathUtils.degToRad(17.5);
 
-// 膝位置を目標方向へ向けるワールド姿勢補正の最大回転角度 4.0度
-const MAX_WORLD_KNEE_ALIGN_ANGLE = THREE.MathUtils.degToRad(4.0);
-
 // 内転回転軸のキャリブレーション探索時に試行回転させるテスト角度 2.5度
 const CALIBRATION_TEST_ANGLE = THREE.MathUtils.degToRad(2.5);
 
@@ -466,12 +460,6 @@ const LEG_SIDE_KEEP_EPSILON = 0.001;
 
 // 脚閉じ補正処理を有効とみなす最小進行度閾値 0.0001
 const LEG_CLOSE_PROGRESS_ACTIVE_EPSILON = 0.0001;
-
-// 外積ベクトルの長さ二乗がゼロとみなせる微小閾値
-const CROSS_AXIS_MIN_LENGTH_SQ = 1e-8;
-
-// 方向ベクトル間の角度差が計算可能とみなす最小角度閾値
-const DIRECTION_ALIGNMENT_MIN_ANGLE = 1e-5;
 
 // 軸キャリブレーション評価において膝の上下方向Y軸ずれに課すペナルティ重み
 const AXIS_CALIBRATION_Y_PENALTY_WEIGHT = 0.25;
@@ -1000,10 +988,6 @@ function applySeatedLegAdductionWithGapLimit(
   const desiredKneeGap = Math.max(
     current.kneeGap * THREE.MathUtils.lerp(1.0, TARGET_KNEE_GAP_RATIO_AT_FULL_CLOSE, t),
     hardMinKneeGap
-  );
-  const desiredAnkleGap = Math.max(
-    current.ankleGap * THREE.MathUtils.lerp(1.0, TARGET_ANKLE_GAP_RATIO_AT_FULL_CLOSE, t),
-    hardMinAnkleGap
   );
 
   const originalLeftQ = leftThigh.quaternion.clone();

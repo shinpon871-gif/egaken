@@ -2643,18 +2643,22 @@ CLOTH_SIM_SUBSTEPS = 6
 CLOTH_SIM_ITERATIONS = 16
 
 # 速度の減衰(空気抵抗相当)。1に近いほど慣性が残る
-CLOTH_SIM_VELOCITY_DAMPING = 0.97
+CLOTH_SIM_VELOCITY_DAMPING = float(os.environ.get("SKIRT_SIM_DAMPING", "0.97"))
 
 # 辺が縮むときの拘束の強さ。伸びる側は1.0(布は伸びにくく、縮み(たるみ)は許す)
-CLOTH_SIM_COMPRESSION_STIFFNESS = 0.5
+# 0.5だと座位で太腿の上の布が縮まず、前面が棚のように浮き上がった(0.05で太腿に沿う)。
+# 環境変数 SKIRT_SIM_COMPRESSION で比較用に変えられる
+CLOTH_SIM_COMPRESSION_STIFFNESS = float(os.environ.get("SKIRT_SIM_COMPRESSION", "0.05"))
 
 # 曲げ拘束(隣り合う三角形の対頂点距離)の強さ。restのプリーツ形状を保つ
-CLOTH_SIM_BEND_STIFFNESS = 0.35
+# 0.35だと立位の傘のような広がりが座位まで残り、前面が太腿から浮いた(0.03で太腿に沿う。立位の形は変わらない)。
+# 環境変数 SKIRT_SIM_BEND で比較用に変えられる
+CLOTH_SIM_BEND_STIFFNESS = float(os.environ.get("SKIRT_SIM_BEND", "0.03"))
 
 # 腰帯を、スキニングが示す位置へ引き寄せる強さ(反復ごと)。
 # 腰帯も辺の拘束と身体との接触を受ける(完全固定にすると、座位で身体に入った腰帯を
 # 後段で1頂点ずつ押し出すことになり、腰帯の辺が引き裂かれる)
-CLOTH_SIM_WAIST_PIN_STIFFNESS = 0.35
+CLOTH_SIM_WAIST_PIN_STIFFNESS = float(os.environ.get("SKIRT_SIM_WAIST_PIN", "0.35"))
 
 # 腰帯頂点の逆質量(小さいほど、辺の拘束や接触で動きにくい)
 CLOTH_SIM_WAIST_INVERSE_MASS = 0.25

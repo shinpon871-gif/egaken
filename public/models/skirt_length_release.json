@@ -8,13 +8,16 @@
     "views_per_candidate": 6
   },
   "approved_by": "Yanai SHIN",
-  "context_sha256": "9ce48399cc425c340ac81bcade00432a59170e1e259bc90b0781b3ac74ab9466",
+  "context_sha256": "436540c6f3a3d7885409aeb7725923740da933efb3b6ac4a49995b0c6aa10a62",
   "candidates": {
     "length_025": {
       "extension_ratio": 0.25
     },
     "length_050": {
       "extension_ratio": 0.5
+    },
+    "length_075": {
+      "extension_ratio": 0.75
     }
   }
 }

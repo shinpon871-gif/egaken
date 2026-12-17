@@ -589,7 +589,7 @@ OGP 画像の注意点:
 | ファイル | 用途 |
 | --- | --- |
 | `StandToSit_model.fbx` | キャラクター本体とアニメーション |
-| `skirt_mesh_sitting_animation.glb` | スカートのモーフアニメーション（Length 候補を含む）。meshopt 圧縮済み（約 28MB。未圧縮だと約 58MB） |
+| `skirt_mesh_sitting_animation.glb` | スカートのモーフアニメーション（Length 候補を含む）。meshopt 圧縮済み（約 23MB） |
 | `skirt_deformation.json` | スカート変形データ（`ClothSimulator` が import） |
 | `skirt_length_release.json` | 承認済み Length 候補の公開情報（同上） |
 | `skirt_length_release_manifest.json` | Length 承認状態の manifest（承認スクリプトが参照） |
@@ -784,6 +784,7 @@ lint は現在、エラー・警告とも 0 件です。
 
 - `/cloth-sim` はログイン不要で開けます（ダッシュボード配下ではないため）。
 - スカートの生成途中成果物（学習チェックポイント、`.npz`、`.blend` など）は `public/models/` に作られます。コミットしないでください。
+- 座位で前面中央が山のように張り出す形は、教師データの布シミュレーション設定が原因だった(圧縮剛性 0.5・曲げ剛性 0.35 だと、太腿の上で布が縮まず棚状に浮く)。`create_skirt_body_context.py` の既定値を圧縮 0.05・曲げ 0.03 に変更(環境変数 `SKIRT_SIM_COMPRESSION`/`SKIRT_SIM_BEND` で上書き可)し、教師データ・学習・GLBを再生成して解消した。立位〜遷移の形はほぼ変わらない。再生成に伴い Length 候補も再承認した(`docs/skirt_length_qa/approved_reference` を更新、承認者 Yanai SHIN)。
 - スカートの「盛り上がり」の正体は、GLBの法線が面ごとのフラットシェーディングだったこと(粗い教師メッシュの面がそのまま見えていた)。形状(位置)は教師データと一致していて正常。`smooth-skirt-normals.mjs` で、同位置の頂点を溶接して姿勢ごとに滑らかな法線へ置換して解消した。
 - 座位で太ももの肌がスカートの前面に小さく透ける(肌色の点)のは、ブラウザ側の太ももと教師データの身体のごくわずかなずれが原因。`ClothSimulator.tsx` のスカート材質に `polygonOffset`(`SKIRT_POLYGON_OFFSET_*`)を設定して隠している。根本対策は、教師データのクリアランスを増やして GLB を再生成すること。
 - 過去に追加した `skirt_body_context_for_dnn.pkl`（約 75MB）は、Git の履歴にはまだ残っています。

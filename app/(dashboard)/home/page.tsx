@@ -39,6 +39,13 @@ export default function HomePage() {
         {!showForm && (
           <>
             <button
+              onClick={() => router.push('/cloth-sim')}
+              className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-fuchsia-500 to-pink-500 px-3 py-2 text-sm font-bold text-white shadow-lg ring-2 ring-pink-300 transition hover:from-fuchsia-600 hover:to-pink-600 active:scale-95 text-center"
+            >
+              <span className="text-lg">👗</span>
+              スカートシミュレータ
+            </button>
+            <button
               onClick={() => setShowForm(true)}
               className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-sm font-semibold text-white shadow-md transition hover:bg-orange-600 active:scale-95 text-center"
             >
@@ -65,13 +72,6 @@ export default function HomePage() {
             >
               <span className="text-lg">⚙️</span>
               アカウント設定
-            </button>
-            <button
-              onClick={() => router.push('/cloth-sim')}
-              className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1 rounded-lg bg-pink-500 px-3 py-2 text-sm font-semibold text-white shadow-md transition hover:bg-pink-600 active:scale-95 text-center"
-            >
-              <span className="text-lg">👗</span>
-              スカートシミュレータ
             </button>
           </>
         )}

@@ -270,7 +270,7 @@ const DEFAULT_COLORS: Record<ColorCategory, string> = {
   hair: '#3b2418',
   skin: '#f5dcc0',
   jacket: '#7dd3fc',
-  skirt: '#1e293b',
+  skirt: '#f9a8d4',
   shoes: '#171717',
   default: '#d1d5db',
 };

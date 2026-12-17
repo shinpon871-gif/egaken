@@ -783,6 +783,7 @@ lint は現在、エラー・警告とも 0 件です。
 
 - `/cloth-sim` はログイン不要で開けます（ダッシュボード配下ではないため）。
 - スカートの生成途中成果物（学習チェックポイント、`.npz`、`.blend` など）は `public/models/` に作られます。コミットしないでください。
+- 座位で太ももの肌がスカートの前面に小さく透ける(肌色の点)のは、ブラウザ側の太ももと教師データの身体のごくわずかなずれが原因。`ClothSimulator.tsx` のスカート材質に `polygonOffset`(`SKIRT_POLYGON_OFFSET_*`)を設定して隠している。根本対策は、教師データのクリアランスを増やして GLB を再生成すること。
 - 過去に追加した `skirt_body_context_for_dnn.pkl`（約 75MB）は、Git の履歴にはまだ残っています。
 - `app/api/nine-ogp/[shareId]/route.ts` は `POST /api/createNine` の主経路とは別の補助実装です。直接呼ばれることは通常ありません。
 - `app/nine/page.tsx` は実質空ファイルです。`/nine` への直接アクセスは想定していません。

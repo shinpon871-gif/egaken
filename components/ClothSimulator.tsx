@@ -275,6 +275,10 @@ const SKIRT_MATERIAL_ROUGHNESS = 0.55;
 // スカートメッシュの布地らしい質感を出すメタリック金属度 0.05
 const SKIRT_MATERIAL_METALNESS = 0.05;
 
+// スカートの深度を手前へ寄せる量(太ももへのごく浅い食い込みを隠す)
+const SKIRT_POLYGON_OFFSET_FACTOR = -4;
+const SKIRT_POLYGON_OFFSET_UNITS = -4;
+
 // 衣服や身体各部位の初期配色パレット定義
 const DEFAULT_COLORS: Record<ColorCategory, string> = {
   hair: '#3b2418',
@@ -1289,6 +1293,10 @@ function applyAnimatedSkirtMaterial(
       metalness: SKIRT_MATERIAL_METALNESS,
       wireframe,
       vertexColors: false,
+      // 太ももに密着する面で、身体側の肌がごく小さく透けて見える(肌色の点)のを、深度を手前へ寄せて隠す
+      polygonOffset: true,
+      polygonOffsetFactor: SKIRT_POLYGON_OFFSET_FACTOR,
+      polygonOffsetUnits: SKIRT_POLYGON_OFFSET_UNITS,
     });
     (material as THREE.MeshStandardMaterial & { morphTargets?: boolean }).morphTargets = true;
     material.userData.fromClothSim = true;

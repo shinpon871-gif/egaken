@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, useFBX, useGLTF } from '@react-three/drei';
+import { OrbitControls, useFBX, useGLTF, useProgress } from '@react-three/drei';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils';
 import skirtDeformation from '../public/models/skirt_deformation.json';
 import skirtLengthRelease from '../public/models/skirt_length_release.json';
@@ -178,6 +178,16 @@ const FBX_MODEL_PATH = '/models/StandToSit_model.fbx';
 
 // 読み込み対象のスカートGLBモーフアニメーションモデルの公開パス
 const SKIRT_GLB_PATH = '/models/skirt_mesh_sitting_animation.glb';
+
+// キャッシュ更新用のバージョン付きスカートGLBのURL
+const SKIRT_GLB_URL = `${SKIRT_GLB_PATH}?v=${SKIRT_ASSET_VERSION}`;
+
+// FBXとGLBを同時にダウンロードし始める(useFBX → useGLTF の順に待つと直列になり、スマホ回線で遅くなる)
+// 読み込み完了までの経過は LoadingOverlay が表示する
+if (typeof window !== 'undefined') {
+  useFBX.preload(FBX_MODEL_PATH);
+  useGLTF.preload(SKIRT_GLB_URL);
+}
 
 // 3次元空間の背景色ダークネイビー
 const SCENE_BACKGROUND_COLOR = '#0f172a';
@@ -1814,7 +1824,7 @@ export default function ClothSimulator() {
   const canEditStyle = LENGTH_CONTROL_RELEASED && lengthPresetsReady && progress <= PROGRESS_STEP && playTarget === null;
   const modelBasePosition = MODEL_BASE_POSITION;
   const fbxPath = FBX_MODEL_PATH;
-  const skirtGlbPath = `${SKIRT_GLB_PATH}?v=${SKIRT_ASSET_VERSION}`;
+  const skirtGlbPath = SKIRT_GLB_URL;
 
   const customMapping = useMemo<MeshColorMapping>(() => ({}), []);
 
@@ -1864,6 +1874,7 @@ export default function ClothSimulator() {
 
         <OrbitControls makeDefault enablePan={true} enableZoom={true} enableRotate={true} target={ORBIT_CONTROLS_TARGET} />
       </Canvas>
+      <LoadingOverlay />
       </div>
 
       {/* 操作コントロールパネル(PC・横向き: 右上に重ねる / スマホ縦画面: 下側45%に固定してスクロール) */}
@@ -1997,6 +2008,20 @@ export default function ClothSimulator() {
             </label>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// モデル読み込み中の進捗表示(読み込み完了で消える)。Canvas内の useFBX / useGLTF の読み込みを drei の useProgress で拾う
+function LoadingOverlay() {
+  const { progress } = useProgress();
+  if (progress >= 100) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-200">
+      <div className="text-sm font-semibold">モデルを読み込み中… {Math.floor(progress)}%</div>
+      <div className="h-1.5 w-48 overflow-hidden rounded bg-slate-700">
+        <div className="h-full bg-sky-500 transition-all" style={{ width: `${progress}%` }} />
       </div>
     </div>
   );

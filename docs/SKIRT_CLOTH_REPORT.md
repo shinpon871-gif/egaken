@@ -26,7 +26,7 @@ Webブラウザ上の3Dキャラクター（React Three Fiber / Three.js）で�
   → components/ClothSimulator.tsx          ボーン姿勢とモーフを同期再生
 ```
 
-`scripts/run_skirt_pipeline.py --steps context,render,train,glb` で一括実行できる。補助: `inspect_glb_morph_animation.py`（GLBのモーフ診断）、`predict_skirt_deformation.py`（単一姿勢の推論確認）。
+`scripts/run_skirt_pipeline.py --steps context,render,train,glb` で一括実行できる。GLB 生成後は、配信用に `node scripts/optimize-skirt-glb.mjs` で圧縮する（約58MB → 約28MB。meshopt のため `inspect_glb_morph_viewer.html` などの診断ツールでは圧縮前の GLB を使う）。補助: `inspect_glb_morph_animation.py`（GLBのモーフ診断）、`predict_skirt_deformation.py`（単一姿勢の推論確認）。
 
 ## 3. 幾何教師データの生成（create_skirt_body_context.py）
 

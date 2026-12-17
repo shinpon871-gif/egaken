@@ -587,7 +587,7 @@ OGP 画像の注意点:
 | ファイル | 用途 |
 | --- | --- |
 | `StandToSit_model.fbx` | キャラクター本体とアニメーション |
-| `skirt_mesh_sitting_animation.glb` | スカートのモーフアニメーション（Length 候補を含む） |
+| `skirt_mesh_sitting_animation.glb` | スカートのモーフアニメーション（Length 候補を含む）。meshopt 圧縮済み（約 28MB。未圧縮だと約 58MB） |
 | `skirt_deformation.json` | スカート変形データ（`ClothSimulator` が import） |
 | `skirt_length_release.json` | 承認済み Length 候補の公開情報（同上） |
 | `skirt_length_release_manifest.json` | Length 承認状態の manifest（承認スクリプトが参照） |
@@ -605,12 +605,15 @@ StandToSit_model.fbx
   → create_skirt_body_context.py        幾何教師・身体特徴量（pkl）
   → train_skirt_sitting_dnn.py          残差 DNN の学習
   → skirt_animation_dnn_morph_fixed.py  Shape Key 化 → skirt_mesh_sitting_animation.glb
+  → optimize-skirt-glb.mjs              モーフターゲットを meshopt 圧縮（配信用）
   → approve_skirt_length_release.py     Length 候補の数値・画像 QA 後に承認
 ```
 
 - 一括実行: `python scripts/run_skirt_pipeline.py --steps context,render,train,glb`
 - 計測・診断: `measure_skirt_cloth_metrics.py`、`measure_skirt_crotch_exposure.py`、`render_skirt_*.py`、`inspect_glb_morph_animation.py`、`predict_skirt_deformation.py`
 - Length 候補（+25% / +50%）は承認ゲートを通ったものだけが公開される
+- GLB を再生成したら、コミット前に `node scripts/optimize-skirt-glb.mjs` で圧縮する（誤差は最大 0.001 単位で見た目に影響しない）。圧縮済み GLB は `inspect_glb_morph_viewer.html` や `inspect_glb_morph_animation.py` では開けないので、診断は圧縮前の GLB で行う
+- 読み込みの高速化: `ClothSimulator` は FBX と GLB を同時にダウンロードし（`preload`）、読み込み中は進捗（%）を表示する。スマホ回線ではダウンロード量が表示までの待ち時間の大半を占める
 - 実行環境、教師データの作り方、Length の公開ゲート、残課題は [docs/SKIRT_CLOTH_REPORT.md](docs/SKIRT_CLOTH_REPORT.md) を参照
 
 ---

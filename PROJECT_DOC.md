@@ -837,3 +837,7 @@ lint は現在、エラー・警告とも 0 件です。
 ## ライセンス
 
 MIT License
+
+### スカートシミュレータの表示まわり(追記)
+- アプリ内ブラウザ(LINE・Instagram など)では 3D 表示が正しく動かないため、`/cloth-sim` は User-Agent で判定し、ブラウザアプリで開き直す案内(`components/InAppBrowserNotice.tsx`)を出す。この場合 3D データは読み込まない(`lib/inAppBrowser.ts` で判定。LINE は URL に `openExternalBrowser=1` を付けると標準ブラウザで開き直せる)。
+- 立位でスカート上端が上着の裾から線状にはみ出して見える問題は、スカート上端 3.5 単位(約 3.5cm)の帯を描かないことで解消した(`lib/skirtTopStrip.ts`。この帯は上着の下に隠れる位置)。スカート GLB は、頂点座標の上方向が -Z。

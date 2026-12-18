@@ -1,5 +1,6 @@
 "use client";
 
+import { hideSkirtTopStrip } from '../lib/skirtTopStrip';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
@@ -1300,6 +1301,7 @@ function applyAnimatedSkirtMaterial(
     });
     (material as THREE.MeshStandardMaterial & { morphTargets?: boolean }).morphTargets = true;
     material.userData.fromClothSim = true;
+    hideSkirtTopStrip(mesh, material);
 
     mesh.material = material;
     mesh.frustumCulled = false;
